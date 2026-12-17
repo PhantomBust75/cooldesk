@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CoolDesk</string>
+    <string name="channel_jobs">Jobs</string>
+    <string name="channel_tracking">Work tracking</string>
+</resources>
