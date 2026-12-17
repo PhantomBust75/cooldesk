@@ -332,7 +332,10 @@ private fun CurrentJobCard(
             Text(job.address, style = MaterialTheme.typography.bodyLarge, color = Palette.TextSoft, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         val meta = listOfNotNull(
-            parseInstant(job.scheduledAt)?.let { formatTime(it) },
+            parseInstant(job.scheduledAt)?.let {
+                val day = formatDay(it, Instant.now())
+                if (day == "Today") formatTime(it) else "$day, ${formatTime(it)}"
+            },
             job.expectedMinutes?.let { "About ${formatMinutes(it)}" },
             job.brandName,
         ).joinToString(" · ")

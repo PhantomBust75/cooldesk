@@ -96,6 +96,15 @@ class Repository(
 ) {
     private val syncMutex = Mutex()
 
+    // Steps join the outbox one at a time, in the order they were tapped, even while one waits for a location fix.
+    private val stepQueueLock = Mutex()
+
+    // Guards the undo record against a step being queued at the same moment it is taken back.
+    private val tapLock = Mutex()
+
+    // Taps taken back before they were queued; recordStep drops them instead of sending them.
+    private val cancelledTaps = mutableSetOf<Long>()
+
     private val _syncing = MutableStateFlow(false)
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
 
@@ -203,11 +212,19 @@ class Repository(
 
     suspend fun recordStep(jobId: String, step: String, extras: StepExtras = StepExtras(), onApplied: () -> Unit = {}) {
         // The time of the tap is fixed now, and the screen moves on at once. Finding the phone's location can
-        // take a few seconds and must never make the button feel dead.
+        // take a few seconds and must never make the button feel dead, nor hide the undo.
         val at = extras.recordedAtMs ?: System.currentTimeMillis()
-        val recordedAt = Instant.ofEpochMilli(at).toString()
         applyLocalStep(jobId, step, at, extras)
         onApplied()
+        tapLock.withLock {
+            if (StepRules.canUndo(step)) write("tap:$jobId", TapRecord(step, at, 0L, "")) else db.cache().delete("tap:$jobId")
+        }
+        stepQueueLock.withLock { queueStep(jobId, step, at, extras) }
+        kickSync()
+    }
+
+    private suspend fun queueStep(jobId: String, step: String, at: Long, extras: StepExtras) {
+        val recordedAt = Instant.ofEpochMilli(at).toString()
         val place = LocationHelper.now(context, session)
 
         val steps = if (step == StepRules.CANNOT_COMPLETE && extras.startWorkFirst) {
@@ -215,54 +232,59 @@ class Repository(
         } else {
             listOf(step)
         }
-        var lastOutboxId = 0L
-        var lastActionId = ""
-        for (name in steps) {
-            val actionId = newId()
-            val body = StepRequest(
-                clientActionId = actionId,
-                step = name,
-                recordedAt = recordedAt,
-                latitude = place?.latitude,
-                longitude = place?.longitude,
-                accuracyMeters = place?.accuracy,
-                delayReasonId = extras.delayReasonId.takeIf { name == StepRules.COMPLETED },
-                paymentAmount = extras.paymentAmount.takeIf { name == StepRules.COMPLETED },
-                paymentMethodId = extras.paymentMethodId.takeIf { name == StepRules.COMPLETED },
-                paymentStatus = extras.paymentStatus.takeIf { name == StepRules.COMPLETED },
-                serviceItems = extras.serviceItems?.takeIf { name == StepRules.COMPLETED && it.isNotEmpty() },
-                installedBrandId = extras.installedBrandId.takeIf { name == StepRules.COMPLETED },
-                installationCharge = extras.installationCharge.takeIf { name == StepRules.COMPLETED },
-                reasonId = extras.reasonId.takeIf { name == StepRules.CANNOT_COMPLETE },
-                note = extras.note?.takeIf { name == StepRules.CANNOT_COMPLETE && it.isNotBlank() },
-            )
-            lastOutboxId = enqueue(OutboxEntity.KIND_STEP, jobId, actionId, AppJson.encodeToString(body))
-            lastActionId = actionId
+        tapLock.withLock {
+            if (cancelledTaps.remove(at)) return // Taken back while the location was being found.
+            var lastOutboxId = 0L
+            var lastActionId = ""
+            for (name in steps) {
+                val actionId = newId()
+                val body = StepRequest(
+                    clientActionId = actionId,
+                    step = name,
+                    recordedAt = recordedAt,
+                    latitude = place?.latitude,
+                    longitude = place?.longitude,
+                    accuracyMeters = place?.accuracy,
+                    delayReasonId = extras.delayReasonId.takeIf { name == StepRules.COMPLETED },
+                    paymentAmount = extras.paymentAmount.takeIf { name == StepRules.COMPLETED },
+                    paymentMethodId = extras.paymentMethodId.takeIf { name == StepRules.COMPLETED },
+                    paymentStatus = extras.paymentStatus.takeIf { name == StepRules.COMPLETED },
+                    serviceItems = extras.serviceItems?.takeIf { name == StepRules.COMPLETED && it.isNotEmpty() },
+                    installedBrandId = extras.installedBrandId.takeIf { name == StepRules.COMPLETED },
+                    installationCharge = extras.installationCharge.takeIf { name == StepRules.COMPLETED },
+                    reasonId = extras.reasonId.takeIf { name == StepRules.CANNOT_COMPLETE },
+                    note = extras.note?.takeIf { name == StepRules.CANNOT_COMPLETE && it.isNotBlank() },
+                )
+                lastOutboxId = enqueue(OutboxEntity.KIND_STEP, jobId, actionId, AppJson.encodeToString(body))
+                lastActionId = actionId
+            }
+            // A newer tap on this job may already own the undo; only fill in our own record.
+            if (StepRules.canUndo(step) && read<TapRecord>("tap:$jobId")?.at == at) {
+                write("tap:$jobId", TapRecord(step, at, lastOutboxId, lastActionId))
+            }
         }
-
-        if (StepRules.canUndo(step)) {
-            write("tap:$jobId", TapRecord(step, at, lastOutboxId, lastActionId))
-        } else {
-            db.cache().delete("tap:$jobId")
-        }
-        kickSync()
     }
 
     /** Takes back the last tap if it is still inside the undo window. Returns false when it is too late. */
     suspend fun undoLast(jobId: String): Boolean {
-        val tap = read<TapRecord>("tap:$jobId") ?: return false
-        val windowMs = currentConfig().undoWindowSeconds * 1000L
-        if (System.currentTimeMillis() - tap.at > windowMs) return false
+        tapLock.withLock {
+            val tap = read<TapRecord>("tap:$jobId") ?: return false
+            val windowMs = currentConfig().undoWindowSeconds * 1000L
+            if (System.currentTimeMillis() - tap.at > windowMs) return false
 
-        val waiting = db.outbox().get(tap.outboxId)
-        if (waiting != null && waiting.state == OutboxEntity.STATE_PENDING) {
-            db.outbox().delete(waiting.id) // The server never saw it, so there is nothing to undo there.
-        } else {
-            val actionId = newId()
-            enqueue(OutboxEntity.KIND_UNDO, jobId, actionId, AppJson.encodeToString(UndoRequest(tap.actionId)))
+            val waiting = if (tap.outboxId == 0L) null else db.outbox().get(tap.outboxId)
+            when {
+                tap.outboxId == 0L -> cancelledTaps += tap.at // Not queued yet: recordStep will drop it.
+                waiting != null && waiting.state == OutboxEntity.STATE_PENDING ->
+                    db.outbox().delete(waiting.id) // The server never saw it, so there is nothing to undo there.
+                else -> {
+                    val actionId = newId()
+                    enqueue(OutboxEntity.KIND_UNDO, jobId, actionId, AppJson.encodeToString(UndoRequest(tap.actionId)))
+                }
+            }
+            applyLocalUndo(jobId, tap.step)
+            db.cache().delete("tap:$jobId")
         }
-        applyLocalUndo(jobId, tap.step)
-        db.cache().delete("tap:$jobId")
         kickSync()
         return true
     }
