@@ -4,6 +4,7 @@ export interface RequestContext {
   organizationId: string;
   userId: string;
   role: UserRole;
+  sessionId?: string;
 }
 
 export interface DealerRequestContext {
@@ -15,6 +16,7 @@ export interface UserJwtPayload {
   sub: string;
   organization_id: string;
   role: UserRole;
+  sid?: string;
 }
 
 export interface DealerJwtPayload {

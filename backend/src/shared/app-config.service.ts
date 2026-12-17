@@ -1,3 +1,4 @@
+import { readFileSync } from 'fs';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -20,6 +21,19 @@ export class AppConfigService {
 
   get jwtPlatformSecret(): string {
     return this.require('JWT_PLATFORM_SECRET');
+  }
+
+  // Where technician job photos are written. Point this at a persistent disk in production.
+  get photoStorageDir(): string {
+    return this.configService.get<string>('PHOTO_STORAGE_DIR') || './uploads';
+  }
+
+  // Firebase service-account key, inline or as a file path. Push notifications stay off when neither is set.
+  get fcmServiceAccountJson(): string | undefined {
+    const inline = this.configService.get<string>('FCM_SERVICE_ACCOUNT_JSON');
+    if (inline) return inline;
+    const file = this.configService.get<string>('FCM_SERVICE_ACCOUNT_FILE');
+    return file ? readFileSync(file, 'utf8') : undefined;
   }
 
   private require(key: string): string {

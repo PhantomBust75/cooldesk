@@ -3,8 +3,10 @@ import { randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 import { JwtService } from '@nestjs/jwt';
 import { DatabaseService } from '../../shared/database.service';
 import { AppConfigService } from '../../shared/app-config.service';
-import { LoginDto } from './auth.dto';
-import { UserRole } from '../security/request-context';
+import { LoginDto, TechnicianLoginDto } from './auth.dto';
+import { RequestContext, UserRole } from '../security/request-context';
+
+const TECHNICIAN_TOKEN_TTL = '365d';
 
 type UserRow = {
   id: string;
@@ -157,6 +159,86 @@ export class AuthService {
         email: dealer.email,
       },
     };
+  }
+
+  async technicianLogin(input: TechnicianLoginDto): Promise<{
+    accessToken: string;
+    user: { id: string; organization_id: string; role: UserRole; name: string; email: string };
+  }> {
+    const email = input.email.trim().toLowerCase();
+
+    const userResult = await this.db.query<UserRow>(
+      `
+      SELECT u.id, u.organization_id, u.role, u.full_name, u.email, u.password_hash
+      FROM users u
+      INNER JOIN organizations o ON o.id = u.organization_id
+      WHERE LOWER(u.email) = $1
+        AND u.role = 'technician'
+        AND u.is_active = TRUE
+        AND u.is_deleted = FALSE
+        AND o.is_active = TRUE
+        AND o.is_deleted = FALSE
+      LIMIT 1
+      `,
+      [email],
+    );
+
+    const user = userResult.rows[0];
+    if (!user || !this.verifyPassword(input.password, user.password_hash)) {
+      throw new UnauthorizedException('Invalid email or password');
+    }
+
+    // One active phone per technician: signing in here ends any session on another phone.
+    const sessionId = await this.db.withTransaction(async (client) => {
+      await client.query(
+        `
+        UPDATE technician_sessions
+        SET revoked_at = NOW(), revoked_reason = 'signed_in_elsewhere'
+        WHERE user_id = $1 AND revoked_at IS NULL
+        `,
+        [user.id],
+      );
+
+      const inserted = await client.query<{ id: string }>(
+        `
+        INSERT INTO technician_sessions (organization_id, user_id, device_id, device_label, app_version)
+        VALUES ($1, $2, $3, $4, $5)
+        RETURNING id
+        `,
+        [user.organization_id, user.id, input.deviceId, input.deviceLabel ?? null, input.appVersion ?? null],
+      );
+      return inserted.rows[0].id;
+    });
+
+    const accessToken = await this.jwtService.signAsync(
+      { sub: user.id, organization_id: user.organization_id, role: user.role, sid: sessionId },
+      { secret: this.appConfig.jwtUserSecret, expiresIn: TECHNICIAN_TOKEN_TTL },
+    );
+
+    return {
+      accessToken,
+      user: {
+        id: user.id,
+        organization_id: user.organization_id,
+        role: user.role,
+        name: user.full_name,
+        email: user.email,
+      },
+    };
+  }
+
+  async technicianLogout(ctx: RequestContext): Promise<{ ok: true }> {
+    if (ctx.sessionId) {
+      await this.db.query(
+        `
+        UPDATE technician_sessions
+        SET revoked_at = NOW(), revoked_reason = 'signed_out'
+        WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
+        `,
+        [ctx.sessionId, ctx.userId],
+      );
+    }
+    return { ok: true };
   }
 
   private verifyPassword(password: string, storedHash: string): boolean {

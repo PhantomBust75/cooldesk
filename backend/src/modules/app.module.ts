@@ -32,6 +32,9 @@ import { HealthController } from './health/health.controller';
 import { SettingsController } from './settings/settings.controller';
 import { ServiceItemsController } from './service-items/service-items.controller';
 import { ServiceItemsService } from './service-items/service-items.service';
+import { TechnicianController } from './technician/technician.controller';
+import { TechnicianService } from './technician/technician.service';
+import { PushService } from './technician/push.service';
 
 @Module({
   imports: [
@@ -55,6 +58,7 @@ import { ServiceItemsService } from './service-items/service-items.service';
     BrandsController,
     SettingsController,
     ServiceItemsController,
+    TechnicianController,
   ],
   providers: [
     AppConfigService,
@@ -71,6 +75,8 @@ import { ServiceItemsService } from './service-items/service-items.service';
     BrandsService,
     TenantConfigService,
     ServiceItemsService,
+    TechnicianService,
+    PushService,
     TenantGuard,
     RolesGuard,
     PlatformAdminGuard,

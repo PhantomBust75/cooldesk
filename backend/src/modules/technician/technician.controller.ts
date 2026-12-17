@@ -1,0 +1,152 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Query,
+  Req,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { RequestContext } from '../security/request-context';
+import { Roles } from '../security/roles.decorator';
+import { RolesGuard } from '../security/roles.guard';
+import { TenantGuard } from '../security/tenant.guard';
+import {
+  AppVersionQueryDto,
+  RecordStepDto,
+  RegisterDeviceDto,
+  SubmitLocationsDto,
+  UndoStepDto,
+  UploadPhotoDto,
+} from './technician.dto';
+import { TechnicianService, UploadedPhoto } from './technician.service';
+
+type UserRequest = {
+  context: RequestContext;
+};
+
+// Routes for the Android technician app. Every one is scoped to the signed-in technician
+// on the server (QR-04); the app is never trusted to say whose jobs it is asking for.
+@Controller()
+export class TechnicianController {
+  constructor(private readonly technicianService: TechnicianService) {}
+
+  @Get('technician/config')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('technician')
+  getConfig(@Req() req: UserRequest) {
+    return this.technicianService.getConfig(req.context);
+  }
+
+  @Get('technician/shift')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('technician')
+  getShift(@Req() req: UserRequest) {
+    return this.technicianService.getShift(req.context);
+  }
+
+  @Post('technician/shift/start')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('technician')
+  startShift(@Req() req: UserRequest) {
+    return this.technicianService.startShift(req.context);
+  }
+
+  @Post('technician/shift/end')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('technician')
+  endShift(@Req() req: UserRequest) {
+    return this.technicianService.endShift(req.context);
+  }
+
+  @Post('technician/locations')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('technician')
+  submitLocations(@Body() body: SubmitLocationsDto, @Req() req: UserRequest) {
+    return this.technicianService.submitLocations(body, req.context);
+  }
+
+  @Get('technician/my-jobs')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('technician')
+  listMyJobs(@Req() req: UserRequest) {
+    return this.technicianService.listMyJobs(req.context);
+  }
+
+  // Declared before :id so "history" is not read as a job id.
+  @Get('technician/my-jobs/history')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('technician')
+  listHistory(@Req() req: UserRequest) {
+    return this.technicianService.listHistory(req.context);
+  }
+
+  @Get('technician/my-jobs/:id')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('technician')
+  getMyJob(@Param('id', new ParseUUIDPipe()) id: string, @Req() req: UserRequest) {
+    return this.technicianService.getMyJob(id, req.context);
+  }
+
+  @Post('technician/my-jobs/:id/steps')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('technician')
+  recordStep(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: RecordStepDto,
+    @Req() req: UserRequest,
+  ) {
+    return this.technicianService.recordStep(id, body, req.context);
+  }
+
+  @Post('technician/my-jobs/:id/steps/undo')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('technician')
+  undoStep(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: UndoStepDto,
+    @Req() req: UserRequest,
+  ) {
+    return this.technicianService.undoStep(id, body, req.context);
+  }
+
+  @Post('technician/my-jobs/:id/photos')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('technician')
+  @UseInterceptors(FileInterceptor('photo', { limits: { fileSize: 8 * 1024 * 1024, files: 1 } }))
+  uploadPhoto(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @UploadedFile() file: UploadedPhoto | undefined,
+    @Body() body: UploadPhotoDto,
+    @Req() req: UserRequest,
+  ) {
+    return this.technicianService.uploadPhoto(id, file, body, req.context);
+  }
+
+  @Put('technician/device')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('technician')
+  registerDevice(@Body() body: RegisterDeviceDto, @Req() req: UserRequest) {
+    return this.technicianService.registerDevice(body, req.context);
+  }
+
+  // Public on purpose: the app checks for updates before anyone is signed in.
+  @Get('app/version')
+  appVersion(@Query() query: AppVersionQueryDto) {
+    return this.technicianService.appVersion(query.versionCode);
+  }
+
+  // Same pattern as the other internal scans: called by the external scheduler.
+  @Post('internal/technician/maintenance')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('owner', 'office_staff')
+  runMaintenance(@Req() req: UserRequest) {
+    return this.technicianService.runMaintenance(req.context);
+  }
+}

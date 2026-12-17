@@ -120,13 +120,15 @@ Loaded via `ConfigModule` — `.env.local` overrides `.env`:
 | `JWT_DEALER_SECRET` | Yes | Signs dealer tokens |
 | `JWT_PLATFORM_SECRET` | Yes | Signs platform admin tokens |
 | `PORT` | No | Listen port (default 3001) |
+| `PHOTO_STORAGE_DIR` | No | Where technician job photos are written (default `./uploads`; use a persistent disk in production) |
+| `FCM_SERVICE_ACCOUNT_JSON` / `FCM_SERVICE_ACCOUNT_FILE` | No | Firebase service-account key (inline JSON, or a path to the file). Technician push notifications are off when neither is set |
 
 `AppConfigService.require()` throws at startup if any required var is missing.
 
 ## Gotchas
 
 - **`jest --runInBand` is non-negotiable.** Tests hit the real DB and must run sequentially.
-- **All JWT token lifetimes are 8h.** Don't change this without updating the frontend session.
+- **JWT token lifetimes are 8h**, except the technician app token (`/auth/technician/login`): 365d, but revocable because the guard checks its `technician_sessions` row on every request. Don't change the 8h ones without updating the frontend session.
 - **`dealer_credentials` is a separate table** from `dealers`. Creating a dealer without inserting into both leaves them with no way to log in.
 - **`is_deleted = FALSE` is a soft-delete flag** present on most tables. Always include it in queries.
 - **`withTransaction` uses a client from the pool.** Don't call `this.db.query()` inside a transaction callback — use the `client` parameter.

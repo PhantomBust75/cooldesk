@@ -26,6 +26,18 @@ out/
 *.key
 *.crt
 
+# ─── Firebase & Android ───────────────────────────────────────────────────────
+google-services.json
+*firebase-adminsdk*.json
+backend/uploads/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/*.keystore
+android/*.jks
+android/keystore.properties
+
 # ─── TypeScript ───────────────────────────────────────────────────────────────
 *.tsbuildinfo
 tsconfig.tsbuildinfo

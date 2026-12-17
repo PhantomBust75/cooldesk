@@ -43,13 +43,51 @@ export class TenantGuard implements CanActivate {
       throw new UnauthorizedException('Organization inactive or not found');
     }
 
+    if (payload.sid) {
+      await this.assertTechnicianSessionActive(payload.sid, payload.sub);
+    }
+
     req.context = {
       organizationId: payload.organization_id,
       userId: payload.sub,
       role: payload.role,
+      sessionId: payload.sid,
     };
 
     return true;
+  }
+
+  // Technician app tokens are long-lived, so the server decides whether they still work:
+  // the session must not be revoked and the technician must still be active.
+  private async assertTechnicianSessionActive(sessionId: string, userId: string): Promise<void> {
+    const result = await this.db.query<{ id: string }>(
+      `
+      SELECT s.id
+      FROM technician_sessions s
+      INNER JOIN users u ON u.id = s.user_id
+      WHERE s.id = $1
+        AND s.user_id = $2
+        AND s.revoked_at IS NULL
+        AND u.is_active = TRUE
+        AND u.is_deleted = FALSE
+      LIMIT 1
+      `,
+      [sessionId, userId],
+    );
+
+    if (result.rowCount === 0) {
+      throw new UnauthorizedException('Session ended');
+    }
+
+    await this.db.query(
+      `
+      UPDATE technician_sessions
+      SET last_seen_at = NOW()
+      WHERE id = $1
+        AND last_seen_at < NOW() - INTERVAL '5 minutes'
+      `,
+      [sessionId],
+    );
   }
 
   private getToken(authorization: string | string[] | undefined): string {

@@ -979,7 +979,7 @@ export class JobsService {
         null,
       );
 
-      await this.insertUserNotification(
+      await this.raiseTechnicianAlert(
         client,
         ctx.organizationId,
         'job_assigned',
@@ -1249,6 +1249,25 @@ export class JobsService {
             { conflictWith: conflictId },
             null,
           );
+        }
+      }
+
+      if (technicianId) {
+        if (input.technicianId && input.technicianId !== job.technician_id) {
+          await this.raiseTechnicianAlert(client, ctx.organizationId, 'job_assigned', input.technicianId, jobId, {
+            jobId,
+          });
+          if (job.technician_id) {
+            await this.raiseTechnicianAlert(client, ctx.organizationId, 'job_changed', job.technician_id, jobId, {
+              jobId,
+              reason: 'reassigned',
+            });
+          }
+        } else {
+          await this.raiseTechnicianAlert(client, ctx.organizationId, 'job_changed', technicianId, jobId, {
+            jobId,
+            reason: 'rescheduled',
+          });
         }
       }
 
@@ -1852,7 +1871,7 @@ export class JobsService {
         [ctx.organizationId, input.revisitId, input.technicianId, ctx.userId],
       );
 
-      await this.insertUserNotification(
+      await this.raiseTechnicianAlert(
         client,
         ctx.organizationId,
         'job_assigned',
@@ -2078,6 +2097,12 @@ export class JobsService {
           request.reason,
         );
 
+        if (job.technician_id) {
+          await this.raiseTechnicianAlert(client, ctx.organizationId, 'job_cancelled', job.technician_id, job.id, {
+            jobId: job.id,
+          });
+        }
+
         if (request.requested_by_dealer_id) {
           await this.notifyDealer(
             client,
@@ -2196,6 +2221,12 @@ export class JobsService {
       { status: 'cancelled' },
       input.reason,
     );
+
+    if (job.technician_id) {
+      await this.raiseTechnicianAlert(client, ctx.organizationId, 'job_cancelled', job.technician_id, job.id, {
+        jobId: job.id,
+      });
+    }
 
     return { ok: true, status: updateResult.rows[0].status, version: updateResult.rows[0].version };
   }
@@ -3397,6 +3428,33 @@ export class JobsService {
     await this.insertDealerNotification(client, organizationId, eventType, dealerId, jobId, { jobId });
   }
 
+  // Technician alerts must reach the phone every time. The dedup index allows one row per
+  // (event, job, recipient), so a repeat of the same event re-raises that row (unread, unsent)
+  // instead of being dropped like insertUserNotification does.
+  private async raiseTechnicianAlert(
+    client: PoolClient,
+    organizationId: string,
+    eventType: string,
+    technicianId: string,
+    jobId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    await client.query(
+      `
+      INSERT INTO notifications (organization_id, event_type, job_id, recipient_user_id, payload)
+      VALUES ($1, $2, $3, $4, $5::jsonb)
+      ON CONFLICT (organization_id, event_type, job_id, recipient_user_id)
+        WHERE recipient_user_id IS NOT NULL AND job_id IS NOT NULL
+      DO UPDATE SET payload = EXCLUDED.payload,
+                    created_at = NOW(),
+                    is_read = FALSE,
+                    read_at = NULL,
+                    pushed_at = NULL
+      `,
+      [organizationId, eventType, jobId, technicianId, JSON.stringify(payload)],
+    );
+  }
+
   private async insertUserNotification(
     client: PoolClient,
     organizationId: string,
@@ -3478,6 +3536,11 @@ export class JobsService {
           return { conflictJobIds };
         }
       }
+      const previousAssignment = await client.query<{ technician_id: string }>(
+        `SELECT technician_id FROM job_assignments WHERE job_id = $1 AND is_active = TRUE LIMIT 1`,
+        [jobId],
+      );
+      const previousTechnicianId = previousAssignment.rows[0]?.technician_id;
       // 3. Deactivate current assignment (if any)
       await client.query(
         `UPDATE job_assignments SET is_active = FALSE, unassigned_at = NOW() WHERE job_id = $1 AND is_active = TRUE`,
@@ -3497,7 +3560,7 @@ export class JobsService {
       // 6. Timeline event
       await this.insertTimelineByUser(client, jobId, ctx, 'assignment', null, { technicianId }, null);
       // 7. Notification to technician
-      await this.insertUserNotification(
+      await this.raiseTechnicianAlert(
         client,
         ctx.organizationId,
         'job_assigned',
@@ -3505,6 +3568,12 @@ export class JobsService {
         jobId,
         { jobId },
       );
+      if (previousTechnicianId && previousTechnicianId !== technicianId) {
+        await this.raiseTechnicianAlert(client, ctx.organizationId, 'job_changed', previousTechnicianId, jobId, {
+          jobId,
+          reason: 'reassigned',
+        });
+      }
       // 8. Analytics update (stub)
       // TODO: increment analytics_technician_daily.jobs_assigned
       // 9. If conflict acknowledged, log canonical conflict rows and timeline
