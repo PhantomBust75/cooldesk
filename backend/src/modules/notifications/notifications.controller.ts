@@ -1,10 +1,10 @@
-import { Controller, Get, Param, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { DealerGuard } from '../security/dealer.guard';
 import { DealerRequestContext, RequestContext } from '../security/request-context';
 import { Roles } from '../security/roles.decorator';
 import { RolesGuard } from '../security/roles.guard';
 import { TenantGuard } from '../security/tenant.guard';
-import { ListNotificationsQueryDto } from './notifications.dto';
+import { ListNotificationsQueryDto, RegisterWebPushDeviceDto, RemoveWebPushDeviceDto } from './notifications.dto';
 import { NotificationsService } from './notifications.service';
 
 type UserRequest = {
@@ -18,6 +18,32 @@ type DealerRequest = {
 @Controller()
 export class NotificationsController {
   constructor(private readonly notificationsService: NotificationsService) {}
+
+  @Post('notifications/web-push-token')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('owner', 'office_staff', 'technician')
+  registerUserWebPushDevice(@Body() body: RegisterWebPushDeviceDto, @Req() req: UserRequest) {
+    return this.notificationsService.registerUserWebPushDevice(body, req.context);
+  }
+
+  @Delete('notifications/web-push-token')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('owner', 'office_staff', 'technician')
+  removeUserWebPushDevice(@Body() body: RemoveWebPushDeviceDto, @Req() req: UserRequest) {
+    return this.notificationsService.removeUserWebPushDevice(body, req.context);
+  }
+
+  @Post('dealer/notifications/web-push-token')
+  @UseGuards(DealerGuard)
+  registerDealerWebPushDevice(@Body() body: RegisterWebPushDeviceDto, @Req() req: DealerRequest) {
+    return this.notificationsService.registerDealerWebPushDevice(body, req.dealerContext);
+  }
+
+  @Delete('dealer/notifications/web-push-token')
+  @UseGuards(DealerGuard)
+  removeDealerWebPushDevice(@Body() body: RemoveWebPushDeviceDto, @Req() req: DealerRequest) {
+    return this.notificationsService.removeDealerWebPushDevice(body, req.dealerContext);
+  }
 
   @Get('notifications')
   @UseGuards(TenantGuard, RolesGuard)

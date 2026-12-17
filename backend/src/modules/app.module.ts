@@ -35,6 +35,7 @@ import { ServiceItemsService } from './service-items/service-items.service';
 import { TechnicianController } from './technician/technician.controller';
 import { TechnicianService } from './technician/technician.service';
 import { PushService } from './technician/push.service';
+import { WebPushService } from './notifications/web-push.service';
 
 @Module({
   imports: [
@@ -77,6 +78,7 @@ import { PushService } from './technician/push.service';
     ServiceItemsService,
     TechnicianService,
     PushService,
+    WebPushService,
     TenantGuard,
     RolesGuard,
     PlatformAdminGuard,

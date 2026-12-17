@@ -43,6 +43,19 @@ export class AppConfigService {
     return file ? readFileSync(file, 'utf8') : undefined;
   }
 
+  // Web app origin that browser notifications open when clicked. Must be https, except localhost for development.
+  get webAppUrl(): string | undefined {
+    const value = this.configService.get<string>('WEB_APP_URL');
+    if (!value) return undefined;
+    try {
+      const url = new URL(value);
+      const isLocal = url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
+      return url.protocol === 'https:' || isLocal ? url.origin : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   private require(key: string): string {
     const value = this.configService.get<string>(key);
     if (!value) {

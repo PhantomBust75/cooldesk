@@ -15,6 +15,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useSnackbar } from "notistack";
 import { formatShortDateTime } from "@/lib/format-date";
+import { BrowserNotificationsToggle } from "./browser-notifications";
 
 type Filter = "all" | "unread" | "cancellations" | "assignments";
 
@@ -361,6 +362,7 @@ export function NotificationDrawer({ open, onClose }: { open: boolean; onClose: 
 
           <div style={{ width: "100%", height: "1px", backgroundColor: "#E5E5E5", flexShrink: 0 }} />
 
+          <BrowserNotificationsToggle audience={audience} />
           <div style={{ flex: 1, overflowY: "auto" }}>{list}</div>
         </div>
       </div>
@@ -460,6 +462,7 @@ export function NotificationDrawer({ open, onClose }: { open: boolean; onClose: 
           </div>
         </div>
 
+        <BrowserNotificationsToggle audience={audience} />
         <div style={{ flex: 1, overflowY: "auto" }}>{list}</div>
       </div>
     </div>

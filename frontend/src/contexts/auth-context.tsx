@@ -1,6 +1,7 @@
 "use client";
 
 import { apiClient, ApiError, SESSION_STORAGE_KEY } from "@/lib/api/client";
+import { unregisterWebPushInstallation } from "@/lib/web-push";
 import type { LoginRequest, LoginResponse, SessionState, UserRole } from "@/types/auth";
 import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
@@ -81,12 +82,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
-    setSession(null);
-    if (typeof window !== "undefined") {
-      window.localStorage.removeItem(SESSION_STORAGE_KEY);
-      window.location.assign("/login");
+    const finish = () => {
+      setSession(null);
+      if (typeof window !== "undefined") {
+        window.localStorage.removeItem(SESSION_STORAGE_KEY);
+        window.location.assign("/login");
+      }
+    };
+    if (!session || session.user.role === "platform_admin") {
+      finish();
+      return;
     }
-  }, []);
+    // Stop browser notifications for this account while its token is still valid (shared office
+    // computers), but never hold sign-out up for more than two seconds.
+    const audience = session.user.role === "dealer" ? "dealer" : "user";
+    void Promise.race([
+      unregisterWebPushInstallation(audience).catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+    ]).then(finish);
+  }, [session]);
 
   const hasRole = useCallback(
     (roles: UserRole[]) => {

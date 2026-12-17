@@ -10,6 +10,7 @@ import { useMobileBreakpoint } from "@/hooks/use-mobile-breakpoint";
 import { Sidebar } from "./sidebar";
 import { SearchModal } from "./search-modal";
 import { NotificationDrawer } from "@/components/notifications/notification-drawer";
+import { WebPushBridge } from "@/components/notifications/browser-notifications";
 
 function userInitials(name: string | undefined): string {
   if (!name) return "?";
@@ -515,6 +516,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <SearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
       <NotificationDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+      <WebPushBridge audience={audience} enabled={Boolean(session) && !isPlatformAdmin} />
     </div>
   );
 }
