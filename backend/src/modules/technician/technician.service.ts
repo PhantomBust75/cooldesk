@@ -8,6 +8,7 @@ import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { AppConfigService } from '../../shared/app-config.service';
+import { uploadPrivateImage } from '../../shared/cloudinary';
 import { DatabaseService } from '../../shared/database.service';
 import { JobsService } from '../jobs/jobs.service';
 import { RequestContext } from '../security/request-context';
@@ -688,11 +689,19 @@ export class TechnicianService {
 
     await this.assertCanAttachPhoto(jobId, ctx);
 
-    const extension = file.mimetype === 'image/png' ? 'png' : file.mimetype === 'image/webp' ? 'webp' : 'jpg';
-    const storageKey = path.posix.join(ctx.organizationId, jobId, `${randomUUID()}.${extension}`);
-    const target = path.join(this.appConfig.photoStorageDir, ...storageKey.split('/'));
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, file.buffer);
+    let storageKey: string;
+    const cloudinary = this.appConfig.cloudinary;
+    if (cloudinary) {
+      const publicId = `cooldesk/${ctx.organizationId}/${jobId}/${randomUUID()}`;
+      await uploadPrivateImage(cloudinary, publicId, file);
+      storageKey = `cloudinary:${publicId}`;
+    } else {
+      const extension = file.mimetype === 'image/png' ? 'png' : file.mimetype === 'image/webp' ? 'webp' : 'jpg';
+      storageKey = path.posix.join(ctx.organizationId, jobId, `${randomUUID()}.${extension}`);
+      const target = path.join(this.appConfig.photoStorageDir, ...storageKey.split('/'));
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, file.buffer);
+    }
 
     const inserted = await this.db.query<{ id: string }>(
       `INSERT INTO job_photos

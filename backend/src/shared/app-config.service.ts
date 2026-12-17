@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { CloudinaryConfig, parseCloudinaryUrl } from './cloudinary';
 
 @Injectable()
 export class AppConfigService {
@@ -23,9 +24,15 @@ export class AppConfigService {
     return this.require('JWT_PLATFORM_SECRET');
   }
 
-  // Where technician job photos are written. Point this at a persistent disk in production.
+  // Where technician job photos are written when CLOUDINARY_URL is not set (local development).
   get photoStorageDir(): string {
     return this.configService.get<string>('PHOTO_STORAGE_DIR') || './uploads';
+  }
+
+  // Cloudinary account that stores technician job photos in production.
+  get cloudinary(): CloudinaryConfig | undefined {
+    const url = this.configService.get<string>('CLOUDINARY_URL');
+    return url ? parseCloudinaryUrl(url) : undefined;
   }
 
   // Firebase service-account key, inline or as a file path. Push notifications stay off when neither is set.

@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
+import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import { Test } from '@nestjs/testing';
 import { randomBytes, randomUUID, scryptSync } from 'crypto';
 import { promises as fs } from 'fs';
@@ -419,6 +419,41 @@ describeIfDb('Technician app API (real database)', () => {
       .field('clientPhotoId', `photo-${randomUUID()}`)
       .attach('photo', Buffer.from('x'), { filename: 'p.pdf', contentType: 'application/pdf' });
     expect(notAnImage.status).toBe(400);
+  });
+
+  it('sends photos to Cloudinary as private assets when it is set up', async () => {
+    process.env.CLOUDINARY_URL = 'cloudinary://1234:abcd@demo';
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    try {
+      fetchMock.mockResolvedValueOnce(new Response('{}', { status: 200 }));
+      const clientPhotoId = `photo-${randomUUID()}`;
+      const ok = await request(app.getHttpServer())
+        .post(`/technician/my-jobs/${complaintJobId}/photos`)
+        .set(...bearer(tokenA))
+        .field('clientPhotoId', clientPhotoId)
+        .attach('photo', Buffer.from('jpeg-bytes'), { filename: 'p.jpg', contentType: 'image/jpeg' });
+      expect(ok.status).toBe(201);
+      const form = (fetchMock.mock.calls[0][1] as RequestInit).body as FormData;
+      expect(form.get('type')).toBe('private');
+      const row = await pg.query<{ storage_key: string }>(`SELECT storage_key FROM job_photos WHERE client_photo_id = $1`, [clientPhotoId]);
+      expect(row.rows[0].storage_key).toBe(`cloudinary:${form.get('public_id')}`);
+      expect(row.rows[0].storage_key).toMatch(new RegExp(`^cloudinary:cooldesk/[0-9a-f-]+/${complaintJobId}/[0-9a-f-]+$`));
+
+      // A failed upload stores nothing, so the phone sends the photo again later.
+      fetchMock.mockResolvedValueOnce(new Response('down', { status: 503 }));
+      const failedId = `photo-${randomUUID()}`;
+      const failed = await request(app.getHttpServer())
+        .post(`/technician/my-jobs/${complaintJobId}/photos`)
+        .set(...bearer(tokenA))
+        .field('clientPhotoId', failedId)
+        .attach('photo', Buffer.from('jpeg-bytes'), { filename: 'p.jpg', contentType: 'image/jpeg' });
+      expect(failed.status).toBe(500);
+      const none = await pg.query(`SELECT 1 FROM job_photos WHERE client_photo_id = $1`, [failedId]);
+      expect(none.rowCount).toBe(0);
+    } finally {
+      fetchMock.mockRestore();
+      delete process.env.CLOUDINARY_URL;
+    }
   });
 
   // ------------------------------------------------------ device, updates, scans

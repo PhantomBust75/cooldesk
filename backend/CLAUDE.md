@@ -120,7 +120,8 @@ Loaded via `ConfigModule` — `.env.local` overrides `.env`:
 | `JWT_DEALER_SECRET` | Yes | Signs dealer tokens |
 | `JWT_PLATFORM_SECRET` | Yes | Signs platform admin tokens |
 | `PORT` | No | Listen port (default 3001) |
-| `PHOTO_STORAGE_DIR` | No | Where technician job photos are written (default `./uploads`; use a persistent disk in production) |
+| `CLOUDINARY_URL` | No | `cloudinary://<api_key>:<api_secret>@<cloud_name>`. When set, technician job photos go to Cloudinary as private assets (`job_photos.storage_key` = `cloudinary:<public_id>`) |
+| `PHOTO_STORAGE_DIR` | No | Where technician job photos are written when `CLOUDINARY_URL` is not set (default `./uploads`) |
 | `FCM_SERVICE_ACCOUNT_JSON` / `FCM_SERVICE_ACCOUNT_FILE` | No | Firebase service-account key (inline JSON, or a path to the file). Technician push notifications are off when neither is set |
 
 `AppConfigService.require()` throws at startup if any required var is missing.
