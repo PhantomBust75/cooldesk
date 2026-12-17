@@ -15,26 +15,41 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cooldesk.technician.BuildConfig
+import com.cooldesk.technician.data.SignInResult
 import com.cooldesk.technician.ui.AppViewModel
 import com.cooldesk.technician.ui.PermissionStatus
 import com.cooldesk.technician.ui.UpdateUi
+import com.cooldesk.technician.ui.askForFingerprint
 import com.cooldesk.technician.ui.components.AppCard
 import com.cooldesk.technician.ui.components.Banner
 import com.cooldesk.technician.ui.components.ConfirmDialog
@@ -45,12 +60,14 @@ import com.cooldesk.technician.ui.components.TopBar
 import com.cooldesk.technician.ui.theme.Palette
 import com.cooldesk.technician.util.relativeAgo
 import com.composables.icons.lucide.Download
+import com.composables.icons.lucide.FingerprintPattern
 import com.composables.icons.lucide.LogOut
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MapPin
 import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.Settings
 import com.composables.icons.lucide.User
+import kotlinx.coroutines.launch
 
 @Composable
 fun MeScreen(
@@ -164,6 +181,8 @@ fun MeScreen(
                 }
             }
 
+            FingerprintCard(vm)
+
             Text(
                 "CoolDesk Technician ${BuildConfig.VERSION_NAME}",
                 style = MaterialTheme.typography.bodySmall,
@@ -186,6 +205,8 @@ fun MeScreen(
             title = "Sign out?",
             text = if (unsent > 0) {
                 "$unsent thing${if (unsent == 1) " has" else "s have"} not reached the office yet. If you sign out now, ${if (unsent == 1) "it" else "they"} will be lost."
+            } else if (vm.fingerprint.enabled.value) {
+                "You can sign in again with your fingerprint."
             } else {
                 "You will need your email and password to sign in again."
             },
@@ -198,6 +219,158 @@ fun MeScreen(
             onDismiss = { confirmSignOut = false },
         )
     }
+}
+
+/** Turns fingerprint sign-in on (after checking the password once) or off. */
+@Composable
+private fun FingerprintCard(vm: AppViewModel) {
+    val context = LocalContext.current
+    val on by vm.fingerprint.enabled.collectAsStateWithLifecycle()
+    val available = remember { vm.fingerprint.canUse() }
+    var askPassword by remember { mutableStateOf(false) }
+
+    AppCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Lucide.FingerprintPattern, contentDescription = null, tint = Palette.TextMuted, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Sign in with fingerprint", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    when {
+                        on -> "On. Your fingerprint signs you in, so you do not type your password."
+                        available -> "Use your fingerprint instead of typing your email and password."
+                        else -> "Add a fingerprint in your phone's settings first."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Palette.TextSoft,
+                )
+            }
+            if (on || available) {
+                Spacer(Modifier.width(10.dp))
+                Switch(
+                    checked = on,
+                    onCheckedChange = { turnOn ->
+                        if (turnOn) {
+                            askPassword = true
+                        } else {
+                            vm.fingerprint.turnOff()
+                            vm.say("Fingerprint sign-in is off.")
+                        }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = Palette.Ink,
+                        checkedThumbColor = Color.White,
+                        uncheckedTrackColor = Palette.LineStrong,
+                        uncheckedThumbColor = Palette.TextMuted,
+                        uncheckedBorderColor = Palette.TextMuted,
+                    ),
+                )
+            }
+        }
+    }
+
+    if (askPassword) {
+        PasswordDialog(
+            check = vm::checkPassword,
+            onDismiss = { askPassword = false },
+            onChecked = { password ->
+                askPassword = false
+                val cipher = vm.fingerprint.cipherToSave()
+                if (cipher == null) {
+                    vm.say("Fingerprint is not available on this phone right now.")
+                } else {
+                    context.askForFingerprint("Turn on fingerprint sign-in", "Touch the fingerprint sensor", "Cancel", cipher) { unlocked, problem ->
+                        if (unlocked != null) {
+                            vm.saveFingerprintLogin(unlocked, password)
+                            vm.say("Fingerprint sign-in is on.")
+                        } else {
+                            problem?.let(vm::say)
+                        }
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PasswordDialog(
+    check: suspend (String) -> SignInResult,
+    onDismiss: () -> Unit,
+    onChecked: (password: String) -> Unit,
+) {
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun submit() {
+        if (busy) return
+        if (password.isEmpty()) {
+            error = "Type your password."
+            return
+        }
+        busy = true
+        error = null
+        scope.launch {
+            when (val result = check(password)) {
+                SignInResult.Ok -> onChecked(password)
+                SignInResult.WrongLogin -> error = "Wrong password. Please try again."
+                SignInResult.Offline -> error = "No internet. Connect and try again."
+                is SignInResult.Failed -> error = result.message
+            }
+            busy = false
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        containerColor = Palette.Card,
+        title = { Text("Type your password", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column {
+                Text(
+                    "Type it once. After that your fingerprint signs you in.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Palette.TextSoft,
+                )
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    singleLine = true,
+                    placeholder = { Text("Enter your password", style = MaterialTheme.typography.bodyLarge, color = Palette.TextMuted) },
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Palette.Ink,
+                        unfocusedBorderColor = Palette.LineStrong,
+                        focusedContainerColor = Color.White,
+                        unfocusedContainerColor = Color.White,
+                        cursorColor = Palette.Ink,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(error.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = Palette.Red)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = ::submit, enabled = !busy) {
+                Text(if (busy) "Checking…" else "Continue", style = MaterialTheme.typography.titleMedium, color = Palette.Ink)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) {
+                Text("Cancel", style = MaterialTheme.typography.titleMedium, color = Palette.TextSoft)
+            }
+        },
+    )
 }
 
 private fun missingText(perms: PermissionStatus): String =

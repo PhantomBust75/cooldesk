@@ -10,6 +10,7 @@ import com.cooldesk.technician.data.api.VersionDto
 import com.cooldesk.technician.push.PushTokens
 import com.cooldesk.technician.update.InstallResult
 import java.io.File
+import javax.crypto.Cipher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,7 +62,37 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     fun tap(id: String) = repo.tap(id)
     fun pendingPhotos(id: String) = repo.pendingPhotos(id)
 
-    suspend fun signIn(email: String, password: String): SignInResult = repo.signIn(email, password)
+    suspend fun signIn(email: String, password: String): SignInResult {
+        val result = repo.signIn(email, password)
+        // Someone else signed in on this phone: the saved fingerprint login is not theirs.
+        val saved = fingerprint.email
+        if (result == SignInResult.Ok && saved != null && !saved.equals(email.trim(), ignoreCase = true)) fingerprint.turnOff()
+        return result
+    }
+
+    // ---- fingerprint sign-in
+
+    val fingerprint = container.fingerprint
+
+    /** Signs in with the saved password once the fingerprint has unlocked it. */
+    suspend fun signInWithFingerprint(unlocked: Cipher): SignInResult {
+        val email = fingerprint.email
+        val password = fingerprint.password(unlocked)
+        if (email == null || password == null) {
+            fingerprint.turnOff()
+            return SignInResult.Failed("Fingerprint sign-in stopped working. Type your email and password.")
+        }
+        val result = repo.signIn(email, password)
+        if (result == SignInResult.WrongLogin) fingerprint.turnOff() // The password was changed in the office.
+        return result
+    }
+
+    /** Checks the password before it is saved for the fingerprint. The server checks it by signing in again here. */
+    suspend fun checkPassword(password: String): SignInResult = repo.signIn(session.userEmail, password)
+
+    fun saveFingerprintLogin(unlocked: Cipher, password: String) {
+        fingerprint.save(unlocked, session.userEmail, password)
+    }
 
     fun signOut() {
         container.appScope.launch { repo.signOut() }

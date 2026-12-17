@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import com.cooldesk.technician.data.FingerprintLogin
 import com.cooldesk.technician.data.Repository
 import com.cooldesk.technician.data.SessionStore
 import com.cooldesk.technician.data.api.Api
@@ -19,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 class AppContainer(context: Context) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val session = SessionStore(context)
+    val fingerprint = FingerprintLogin(context)
     private val db = AppDb.create(context)
     val api: Api by lazy { buildApi(tokenProvider = { session.token }, onUnauthorized = { repository.onSessionEnded() }) }
     val repository: Repository by lazy { Repository(context, db, session, appScope, api) }

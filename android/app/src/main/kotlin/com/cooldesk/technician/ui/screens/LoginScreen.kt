@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,31 +35,43 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cooldesk.technician.BuildConfig
+import com.cooldesk.technician.data.FingerprintLogin
 import com.cooldesk.technician.data.SignInResult
+import com.cooldesk.technician.ui.askForFingerprint
 import com.cooldesk.technician.ui.components.Banner
+import com.cooldesk.technician.ui.components.OutlineButton
 import com.cooldesk.technician.ui.components.PrimaryButton
 import com.cooldesk.technician.ui.components.Tone
 import com.cooldesk.technician.ui.theme.Palette
 import com.composables.icons.lucide.Eye
 import com.composables.icons.lucide.EyeOff
+import com.composables.icons.lucide.FingerprintPattern
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.WifiOff
 import com.composables.icons.lucide.Zap
+import javax.crypto.Cipher
 import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(
     notice: String?,
     signIn: suspend (email: String, password: String) -> SignInResult,
+    fingerprint: FingerprintLogin,
+    signInWithFingerprint: suspend (Cipher) -> SignInResult,
 ) {
-    var email by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
+    val fingerprintOn by fingerprint.enabled.collectAsStateWithLifecycle()
+    val canUseFingerprint = fingerprintOn && remember { fingerprint.canUse() }
+    var email by rememberSaveable { mutableStateOf(fingerprint.email.orEmpty()) }
     var password by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -83,6 +96,42 @@ fun LoginScreen(
                 is SignInResult.Failed -> error = result.message
             }
             busy = false
+        }
+    }
+
+    fun useFingerprint() {
+        if (busy) return
+        error = null
+        offline = false
+        val cipher = fingerprint.cipherToRead() ?: run {
+            error = "The fingerprints on this phone changed, so fingerprint sign-in was turned off. Type your password."
+            return
+        }
+        context.askForFingerprint("Sign in to CoolDesk", fingerprint.email, "Type password", cipher) { unlocked, problem ->
+            if (unlocked == null) {
+                error = problem
+                return@askForFingerprint
+            }
+            busy = true
+            scope.launch {
+                when (val result = signInWithFingerprint(unlocked)) {
+                    SignInResult.Ok -> Unit
+                    SignInResult.WrongLogin ->
+                        error = "Your password was changed. Type your new password, then turn fingerprint sign-in on again in Me."
+                    SignInResult.Offline -> offline = true
+                    is SignInResult.Failed -> error = result.message
+                }
+                busy = false
+            }
+        }
+    }
+
+    // Offer the fingerprint as soon as the screen opens, once.
+    var offered by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(canUseFingerprint) {
+        if (canUseFingerprint && !offered) {
+            offered = true
+            useFingerprint()
         }
     }
 
@@ -166,6 +215,15 @@ fun LoginScreen(
 
         Spacer(Modifier.height(28.dp))
         PrimaryButton("Sign in", onClick = ::submit, loading = busy)
+        if (canUseFingerprint) {
+            Spacer(Modifier.height(12.dp))
+            OutlineButton(
+                "Sign in with fingerprint",
+                onClick = ::useFingerprint,
+                icon = Lucide.FingerprintPattern,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Spacer(Modifier.height(16.dp))
         Text(
             "Ask your office if you do not have a login.",

@@ -122,6 +122,7 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.work.runtime)
+    implementation(libs.androidx.biometric)
 
     implementation(libs.play.services.location)
     implementation(platform(libs.firebase.bom))

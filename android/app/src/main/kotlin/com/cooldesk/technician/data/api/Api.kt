@@ -100,10 +100,14 @@ val AppJson = Json {
 fun buildApi(tokenProvider: () -> String?, onUnauthorized: () -> Unit): Api {
     val auth = Interceptor { chain ->
         val builder = chain.request().newBuilder()
-        tokenProvider()?.let { builder.header("Authorization", "Bearer $it") }
+        val token = tokenProvider()
+        token?.let { builder.header("Authorization", "Bearer $it") }
         val response = chain.proceed(builder.build())
         // 401 on a signed-in request means the session is over. Login itself answers 401 for a wrong password.
-        if (response.code == 401 && !chain.request().url.encodedPath.endsWith("auth/technician/login")) {
+        // A 401 for a token that was replaced meanwhile (signed in again on this phone) is about the old session.
+        if (response.code == 401 && token == tokenProvider() &&
+            !chain.request().url.encodedPath.endsWith("auth/technician/login")
+        ) {
             onUnauthorized()
         }
         response

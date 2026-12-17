@@ -3,7 +3,6 @@ package com.cooldesk.technician
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.cooldesk.technician.push.Notifier
@@ -19,7 +19,8 @@ import com.cooldesk.technician.ui.AppRoot
 import com.cooldesk.technician.ui.AppViewModel
 import com.cooldesk.technician.ui.theme.CoolDeskTheme
 
-class MainActivity : ComponentActivity() {
+// A FragmentActivity because the fingerprint sheet (BiometricPrompt) needs one.
+class MainActivity : FragmentActivity() {
     private val viewModel: AppViewModel by viewModels {
         viewModelFactory { initializer { AppViewModel((application as CoolDeskApp).container) } }
     }

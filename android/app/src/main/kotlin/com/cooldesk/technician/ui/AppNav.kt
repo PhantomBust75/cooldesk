@@ -10,7 +10,9 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -22,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,7 +80,12 @@ fun AppRoot(vm: AppViewModel, openJobId: String?, onJobHandled: () -> Unit) {
 
     Box(Modifier.fillMaxSize().background(Palette.Paper)) {
         when {
-            !signedIn -> LoginScreen(notice = notice, signIn = vm::signIn)
+            !signedIn -> LoginScreen(
+                notice = notice,
+                signIn = vm::signIn,
+                fingerprint = vm.fingerprint,
+                signInWithFingerprint = vm::signInWithFingerprint,
+            )
             version?.updateRequired == true -> UpdateScreen(vm)
             !perms.location || (!setupDone && !(perms.always && perms.notifications && perms.battery)) -> SetupScreen(
                 status = perms,
@@ -91,7 +99,12 @@ fun AppRoot(vm: AppViewModel, openJobId: String?, onJobHandled: () -> Unit) {
         SnackbarHost(
             hostState = snackbar,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp),
-        )
+        ) { data ->
+            // The theme's text styles carry their own dark colour, so the message colour is set on the text itself.
+            Snackbar(modifier = Modifier.padding(12.dp), containerColor = Palette.Ink) {
+                Text(data.visuals.message, style = MaterialTheme.typography.bodyLarge, color = Color.White)
+            }
+        }
     }
 }
 
