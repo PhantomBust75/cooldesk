@@ -327,14 +327,25 @@ class Repository(
     }
 
     suspend fun refreshHistory() {
-        when (val r = safeCall { api.history() }) {
+        historyPage(status = null, query = "", offset = 0)
+    }
+
+    /**
+     * One page of job history, or null when it could not be loaded. The first page with no filter is also
+     * kept on the phone, so History opens without internet.
+     */
+    suspend fun historyPage(status: String?, query: String, offset: Int): List<HistoryItem>? =
+        when (val r = safeCall { api.history(status = status, query = query.ifBlank { null }, offset = offset) }) {
             is CallResult.Success -> {
                 markOnline()
-                write("history", r.value)
+                if (status == null && query.isBlank() && offset == 0) write("history", r.value)
+                r.value
             }
-            is CallResult.Failure -> noteFailure(r.failure)
+            is CallResult.Failure -> {
+                noteFailure(r.failure)
+                null
+            }
         }
-    }
 
     /** Loads one job from the server (for jobs not in the cache, like an old job opened from History). */
     suspend fun loadJob(id: String): Boolean =

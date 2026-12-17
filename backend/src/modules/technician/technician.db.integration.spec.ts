@@ -352,10 +352,33 @@ describeIfDb('Technician app API (real database)', () => {
     expect(undoDone.status).toBe(409);
 
     const history = await request(app.getHttpServer()).get('/technician/my-jobs/history').set(...bearer(tokenA));
-    expect(history.body.map((j: { id: string }) => j.id)).toContain(complaintJobId);
+    expect(history.body.find((j: { id: string }) => j.id === complaintJobId)).toMatchObject({ status: 'resolved', amount: 5000 });
+
+    // The job page shows the same Timeline and Payment as the web.
+    const detail = await request(app.getHttpServer()).get(`/technician/my-jobs/${complaintJobId}`).set(...bearer(tokenA));
+    expect(detail.body.payment).toMatchObject({ amount: 5000, status: 'collected', items: [] });
+    expect(detail.body.timeline).toEqual(
+      expect.arrayContaining([expect.objectContaining({ eventType: 'status_transition', toStatus: 'resolved' })]),
+    );
 
     const steps = await pg.query(`SELECT step FROM job_steps WHERE job_id = $1 AND undone_at IS NULL ORDER BY recorded_at`, [complaintJobId]);
     expect(steps.rows.map((r: { step: string }) => r.step)).toEqual(['on_the_way', 'arrived', 'work_started', 'completed']);
+  });
+
+  it('filters, searches and pages job history like the web', async () => {
+    const get = (query: string) =>
+      request(app.getHttpServer()).get(`/technician/my-jobs/history?${query}`).set(...bearer(tokenA));
+    const ids = (res: request.Response) => res.body.map((j: { id: string }) => j.id);
+
+    expect(ids(await get('status=resolved'))).toContain(complaintJobId);
+    expect(ids(await get('status=completed'))).not.toContain(complaintJobId);
+
+    const name = (await pg.query(`SELECT customer_name FROM jobs WHERE id = $1`, [complaintJobId])).rows[0].customer_name as string;
+    expect(ids(await get(`q=${encodeURIComponent(name.slice(0, 4).toLowerCase())}`))).toContain(complaintJobId);
+    expect(ids(await get('q=no-such-customer-xyz'))).toEqual([]);
+
+    expect((await get('limit=1')).body).toHaveLength(1);
+    expect((await get('status=pending')).status).toBe(400);
   });
 
   it('ignores a resent step instead of doing it twice', async () => {

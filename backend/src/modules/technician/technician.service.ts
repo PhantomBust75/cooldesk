@@ -14,6 +14,8 @@ import { JobsService } from '../jobs/jobs.service';
 import { RequestContext } from '../security/request-context';
 import { TenantConfigService } from '../settings/tenant-config.service';
 import {
+  HISTORY_STATUSES,
+  HistoryQueryDto,
   RecordStepDto,
   RegisterDeviceDto,
   SubmitLocationsDto,
@@ -343,21 +345,34 @@ export class TechnicianService {
     };
   }
 
-  async listHistory(ctx: RequestContext) {
+  // Every past job of mine, like the web's Job history: newest first, a page at a time.
+  async listHistory(query: HistoryQueryDto, ctx: RequestContext) {
+    const search = query.q?.trim();
     const result = await this.db.query(
       `
-      SELECT j.id, j.type, j.status, j.customer_name, j.address, j.completed_at,
-             b.name AS brand_name
+      SELECT j.id, j.type, j.status, j.customer_name, j.address,
+             COALESCE(j.completed_at, j.updated_at) AS finished_at,
+             b.name AS brand_name, p.amount, pm.name AS payment_method_name
       FROM jobs j
       LEFT JOIN brands b ON b.id = j.brand_id
+      LEFT JOIN payments p ON p.job_id = j.id AND p.organization_id = j.organization_id AND p.is_deleted = FALSE
+      LEFT JOIN payment_methods pm ON pm.id = p.payment_method_id
       WHERE j.organization_id = $1
-        AND j.completed_by = $2
+        AND (j.technician_id = $2 OR j.completed_by = $2)
         AND j.is_deleted = FALSE
-        AND j.status IN ('completed', 'resolved', 'resolved_on_revisit')
-        AND j.completed_at >= NOW() - INTERVAL '30 days'
-      ORDER BY j.completed_at DESC
+        AND j.status::text = ANY($3::text[])
+        AND ($4::text IS NULL OR j.customer_name ILIKE '%' || $4 || '%' OR b.name ILIKE '%' || $4 || '%')
+      ORDER BY finished_at DESC, j.id
+      LIMIT $5 OFFSET $6
       `,
-      [ctx.organizationId, ctx.userId],
+      [
+        ctx.organizationId,
+        ctx.userId,
+        query.status ? [query.status] : [...HISTORY_STATUSES],
+        search || null,
+        query.limit ?? 20,
+        query.offset ?? 0,
+      ],
     );
 
     return result.rows.map((r: Record<string, unknown>) => ({
@@ -367,7 +382,9 @@ export class TechnicianService {
       customerName: r.customer_name,
       address: r.address,
       brandName: r.brand_name,
-      completedAt: r.completed_at,
+      completedAt: r.finished_at,
+      amount: r.amount == null ? null : Number(r.amount),
+      paymentMethodName: r.payment_method_name,
     }));
   }
 
@@ -386,6 +403,7 @@ export class TechnicianService {
           EXISTS (SELECT 1 FROM job_assignments ja
                   WHERE ja.job_id = j.id AND ja.technician_id = $3 AND ja.is_active = TRUE)
           OR j.completed_by = $3
+          OR j.technician_id = $3
         )
       LIMIT 1
       `,
@@ -396,7 +414,7 @@ export class TechnicianService {
       throw new NotFoundException('Job not found');
     }
 
-    const [units, tasks, steps, photos, undoWindow] = await Promise.all([
+    const [units, tasks, steps, photos, undoWindow, timeline, payment] = await Promise.all([
       this.db.query(
         `SELECT label, model, unit_type, tonnage FROM job_units
          WHERE job_id = $1 AND is_deleted = FALSE ORDER BY created_at`,
@@ -419,9 +437,39 @@ export class TechnicianService {
         [jobId, ctx.userId],
       ),
       this.config.getInt(ctx.organizationId, 'step_undo_window_seconds', 120),
+      // The same events and payment the web job page shows in its Timeline and Payment tabs.
+      this.db.query(
+        `SELECT jt.event_type, u.full_name AS actor_name, jt.previous_value->>'status' AS from_status,
+                jt.new_value->>'status' AS to_status, jt.reason, jt.occurred_at
+         FROM job_timeline jt
+         LEFT JOIN users u ON u.id = jt.actor_user_id
+         WHERE jt.job_id = $1 AND jt.organization_id = $2
+         ORDER BY jt.occurred_at ASC
+         LIMIT 200`,
+        [jobId, ctx.organizationId],
+      ),
+      this.db.query(
+        `SELECT p.amount, p.status, pm.name AS method_name, rb.full_name AS recorded_by_name,
+                p.created_at AS recorded_at, ib.name AS installed_brand_name, p.installation_charge,
+                COALESCE(
+                  (SELECT jsonb_agg(jsonb_build_object(
+                     'name', jpi.name, 'unitPrice', jpi.unit_price, 'quantity', jpi.quantity, 'total', jpi.total
+                   ) ORDER BY jpi.created_at)
+                   FROM job_payment_items jpi WHERE jpi.payment_id = p.id),
+                  '[]'::jsonb
+                ) AS items
+         FROM payments p
+         LEFT JOIN payment_methods pm ON pm.id = p.payment_method_id
+         LEFT JOIN users rb ON rb.id = p.recorded_by
+         LEFT JOIN brands ib ON ib.id = p.installed_brand_id
+         WHERE p.job_id = $1 AND p.organization_id = $2 AND p.is_deleted = FALSE
+         LIMIT 1`,
+        [jobId, ctx.organizationId],
+      ),
     ]);
 
     const lastStep = steps.rows[steps.rows.length - 1] ?? null;
+    const paid = payment.rows[0] as Record<string, unknown> | undefined;
     const undoableUntil =
       lastStep && UNDOABLE_STEPS.includes(lastStep.step)
         ? new Date(lastStep.received_at.getTime() + undoWindow * 1000)
@@ -455,6 +503,31 @@ export class TechnicianService {
       nextSteps: allowedSteps(String(job.status), lastStep?.step ?? null),
       undoableUntil,
       photoCount: photos.rowCount ?? 0,
+      timeline: timeline.rows.map((e: Record<string, unknown>) => ({
+        eventType: e.event_type,
+        actorName: e.actor_name,
+        fromStatus: e.from_status,
+        toStatus: e.to_status,
+        reason: e.reason,
+        occurredAt: e.occurred_at,
+      })),
+      payment: paid
+        ? {
+            amount: Number(paid.amount),
+            status: paid.status,
+            methodName: paid.method_name,
+            recordedByName: paid.recorded_by_name,
+            recordedAt: paid.recorded_at,
+            installedBrandName: paid.installed_brand_name,
+            installationCharge: paid.installation_charge == null ? null : Number(paid.installation_charge),
+            items: (paid.items as Array<Record<string, unknown>>).map((i) => ({
+              name: i.name,
+              unitPrice: Number(i.unitPrice),
+              quantity: Number(i.quantity),
+              total: Number(i.total),
+            })),
+          }
+        : null,
     };
   }
 

@@ -183,6 +183,22 @@ fun JobTypeChip(type: String, modifier: Modifier = Modifier) {
     }
 }
 
+/** A finished job's status, worded as in the web's Job history. */
+@Composable
+fun JobStatusChip(status: String, modifier: Modifier = Modifier) {
+    when (status) {
+        "completed" -> Pill("Completed", Palette.Green, Palette.GreenBg, Palette.GreenLine, modifier)
+        "resolved" -> Pill("Resolved", Palette.Green, Palette.GreenBg, Palette.GreenLine, modifier)
+        "resolved_on_revisit" -> Pill("Resolved on revisit", Palette.Green, Palette.GreenBg, Palette.GreenLine, modifier)
+        "needs_revisit" -> Pill("Needs revisit", Palette.Amber, Palette.AmberBg, Palette.AmberLine, modifier)
+        "cancelled" -> Pill("Cancelled", Palette.Red, Palette.RedBg, Palette.RedLine, modifier)
+        else -> Pill(statusLabel(status), Palette.TextSoft, Palette.Fill, Palette.Line, modifier)
+    }
+}
+
+/** "needs_revisit" -> "Needs revisit". */
+fun statusLabel(status: String): String = status.replace('_', ' ').replaceFirstChar { it.uppercase() }
+
 /** What stage the job is at, in the technician's own words. */
 @Composable
 fun StageChip(nextSteps: List<String>, isQueued: Boolean, modifier: Modifier = Modifier) {

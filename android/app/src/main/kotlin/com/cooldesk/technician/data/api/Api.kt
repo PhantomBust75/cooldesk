@@ -21,6 +21,8 @@ import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 
+const val HISTORY_PAGE_SIZE = 20
+
 interface Api {
     @POST("auth/technician/login")
     suspend fun login(@Body body: LoginRequest): LoginResponse
@@ -47,7 +49,12 @@ interface Api {
     suspend fun myJobs(): MyJobsDto
 
     @GET("technician/my-jobs/history")
-    suspend fun history(): List<HistoryItem>
+    suspend fun history(
+        @Query("status") status: String? = null,
+        @Query("q") query: String? = null,
+        @Query("limit") limit: Int = HISTORY_PAGE_SIZE,
+        @Query("offset") offset: Int = 0,
+    ): List<HistoryItem>
 
     @GET("technician/my-jobs/{id}")
     suspend fun job(@Path("id") id: String): JobDetail

@@ -71,9 +71,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         container.appScope.launch { repo.syncNow() }
     }
 
-    fun refreshHistory() {
-        viewModelScope.launch { repo.refreshHistory() }
-    }
+    suspend fun historyPage(status: String?, query: String, offset: Int) = repo.historyPage(status, query, offset)
 
     fun loadJob(id: String) {
         viewModelScope.launch { repo.loadJob(id) }

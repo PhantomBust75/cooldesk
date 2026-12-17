@@ -59,15 +59,20 @@ Also reuse the existing endpoints (already open to technicians): `GET /payment-m
 - `queue` is in assignment order. `upcoming` is scheduled for a later day.
 - There is no separate "area" field in CoolDesk; show a short form of `address`.
 
-`GET /technician/my-jobs/history` → completed by me in the last 30 days:
-`[{ id, type, status, customerName, address, brandName, completedAt }]`
+`GET /technician/my-jobs/history?status=&q=&limit=20&offset=0` → my past jobs, newest first, like the web's
+Job history: status is one of completed, resolved, resolved_on_revisit, needs_revisit, cancelled (all when
+left out); q searches customer and brand. `completedAt` falls back to the last update for jobs never completed.
+`[{ id, type, status, customerName, address, brandName, completedAt, amount|null, paymentMethodName|null }]`
 
 `GET /technician/my-jobs/{id}` → job detail:
 ```
 { ..., phone, latitude|null, longitude|null, dealerName|null, officeNotes|null,
   units: [{label, model, unit_type, tonnage}], tasks: [{name, standardMinutes}],
   steps: [{step, recordedAt, farFromPin, distanceFromPinMeters}],
-  nextSteps, undoableUntil|null, photoCount }
+  nextSteps, undoableUntil|null, photoCount,
+  timeline: [{eventType, actorName|null, fromStatus|null, toStatus|null, reason|null, occurredAt}],
+  payment: {amount, status, methodName, recordedByName, recordedAt, installedBrandName, installationCharge,
+            items: [{name, unitPrice, quantity, total}]} | null }
 ```
 Another technician's job, or one that no longer exists, is 404.
 

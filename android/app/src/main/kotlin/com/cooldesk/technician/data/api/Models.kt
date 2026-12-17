@@ -141,6 +141,38 @@ data class HistoryItem(
     val address: String = "",
     val brandName: String? = null,
     val completedAt: String? = null,
+    val amount: Double? = null,
+    val paymentMethodName: String? = null,
+)
+
+@Serializable
+data class TimelineEvent(
+    val eventType: String,
+    val actorName: String? = null,
+    val fromStatus: String? = null,
+    val toStatus: String? = null,
+    val reason: String? = null,
+    val occurredAt: String? = null,
+)
+
+@Serializable
+data class PaymentItem(
+    val name: String = "",
+    val unitPrice: Double = 0.0,
+    val quantity: Double = 0.0,
+    val total: Double = 0.0,
+)
+
+@Serializable
+data class PaymentInfo(
+    val amount: Double = 0.0,
+    val status: String = "",
+    val methodName: String? = null,
+    val recordedByName: String? = null,
+    val recordedAt: String? = null,
+    val installedBrandName: String? = null,
+    val installationCharge: Double? = null,
+    val items: List<PaymentItem> = emptyList(),
 )
 
 @Serializable
@@ -190,6 +222,8 @@ data class JobDetail(
     val nextSteps: List<String> = emptyList(),
     val undoableUntil: String? = null,
     val photoCount: Int = 0,
+    val timeline: List<TimelineEvent> = emptyList(),
+    val payment: PaymentInfo? = null,
 )
 
 // ---- steps

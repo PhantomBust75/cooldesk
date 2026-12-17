@@ -19,6 +19,7 @@ import { RolesGuard } from '../security/roles.guard';
 import { TenantGuard } from '../security/tenant.guard';
 import {
   AppVersionQueryDto,
+  HistoryQueryDto,
   RecordStepDto,
   RegisterDeviceDto,
   SubmitLocationsDto,
@@ -83,8 +84,8 @@ export class TechnicianController {
   @Get('technician/my-jobs/history')
   @UseGuards(TenantGuard, RolesGuard)
   @Roles('technician')
-  listHistory(@Req() req: UserRequest) {
-    return this.technicianService.listHistory(req.context);
+  listHistory(@Query() query: HistoryQueryDto, @Req() req: UserRequest) {
+    return this.technicianService.listHistory(query, req.context);
   }
 
   @Get('technician/my-jobs/:id')

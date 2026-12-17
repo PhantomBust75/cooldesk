@@ -59,7 +59,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 
 private val tabs = listOf(
     Tab(TODAY, "Today", Lucide.House),
-    Tab(HISTORY, "Finished", Lucide.History),
+    Tab(HISTORY, "History", Lucide.History),
     Tab(ME, "Me", Lucide.User),
 )
 

@@ -38,23 +38,29 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cooldesk.technician.data.StepRules
 import com.cooldesk.technician.data.api.JobDetail
+import com.cooldesk.technician.data.api.PaymentInfo
 import com.cooldesk.technician.data.api.StepRecord
+import com.cooldesk.technician.data.api.TimelineEvent
 import com.cooldesk.technician.ui.AppViewModel
 import com.cooldesk.technician.ui.components.AppCard
 import com.cooldesk.technician.ui.components.Banner
+import com.cooldesk.technician.ui.components.JobStatusChip
 import com.cooldesk.technician.ui.components.JobTypeChip
 import com.cooldesk.technician.ui.components.OutlineButton
+import com.cooldesk.technician.ui.components.Pill
 import com.cooldesk.technician.ui.components.SectionTitle
 import com.cooldesk.technician.ui.components.StageChip
 import com.cooldesk.technician.ui.components.StepRail
 import com.cooldesk.technician.ui.components.Tone
 import com.cooldesk.technician.ui.components.TopBar
+import com.cooldesk.technician.ui.components.statusLabel
 import com.cooldesk.technician.ui.theme.Palette
 import com.cooldesk.technician.util.Photos
 import com.cooldesk.technician.util.callPhone
 import com.cooldesk.technician.util.formatDay
 import com.cooldesk.technician.util.formatDistance
 import com.cooldesk.technician.util.formatMinutes
+import com.cooldesk.technician.util.formatMoney
 import com.cooldesk.technician.util.formatTime
 import com.cooldesk.technician.util.navigateTo
 import com.cooldesk.technician.util.parseInstant
@@ -69,6 +75,7 @@ import com.composables.icons.lucide.TriangleAlert
 import com.composables.icons.lucide.Wrench
 import java.io.File
 import java.time.Instant
+import kotlin.math.roundToLong
 
 @Composable
 fun JobDetailScreen(
@@ -190,6 +197,16 @@ fun JobDetailScreen(
                     }
                 }
             }
+            job.payment?.let { PaymentCard(it) }
+            if (job.timeline.isNotEmpty()) {
+                SectionTitle("Timeline")
+                AppCard {
+                    job.timeline.forEachIndexed { index, event ->
+                        if (index > 0) HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(vertical = 10.dp))
+                        TimelineLine(event)
+                    }
+                }
+            }
             Spacer(Modifier.height(8.dp))
         }
 
@@ -228,6 +245,9 @@ private fun Summary(job: JobDetail) {
             if (job.nextSteps.isNotEmpty()) {
                 Spacer(Modifier.width(8.dp))
                 StageChip(job.nextSteps, isQueued = false)
+            } else if (job.status in FINISHED_STATUSES) {
+                Spacer(Modifier.width(8.dp))
+                JobStatusChip(job.status)
             }
         }
         Text(job.customerName, style = MaterialTheme.typography.displaySmall)
@@ -305,6 +325,104 @@ private fun PhotosCard(saved: Int, waiting: Int, canAdd: Boolean, onTake: () -> 
         if (canAdd) {
             Spacer(Modifier.height(14.dp))
             OutlineButton("Take a photo", onClick = onTake, icon = Lucide.Camera, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+private val FINISHED_STATUSES = setOf("completed", "resolved", "resolved_on_revisit", "needs_revisit", "cancelled")
+
+/** The same wording as the web job page's Timeline tab. */
+private val EVENT_LABELS = mapOf(
+    "status_transition" to "Status changed",
+    "status_undo" to "Status rolled back",
+    "owner_quick_complete" to "Completed by owner",
+    "technician_assigned" to "Technician assigned",
+    "assignment" to "Technician assigned",
+    "scheduling_conflict_ack" to "Scheduling conflict acknowledged",
+    "schedule_rescheduled" to "Rescheduled",
+    "revisit_created" to "Revisit created",
+    "revisit_scheduled" to "Revisit scheduled",
+    "cancellation" to "Job cancelled",
+    "cancellation_request" to "Cancellation requested",
+    "cancellation_approved" to "Cancellation approved",
+    "cancellation_rejected" to "Cancellation rejected",
+    "reopened" to "Job reopened",
+    "payment_recorded" to "Payment recorded",
+    "rollback_payment_voided" to "Payment voided",
+    "system_event" to "System event",
+    "vcid_review_required" to "Needs VCID review",
+)
+
+private fun money(amount: Double) = formatMoney(amount.roundToLong())
+
+@Composable
+private fun PaymentCard(payment: PaymentInfo) {
+    SectionTitle("Payment")
+    AppCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(money(payment.amount), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            when (payment.status) {
+                "collected" -> Pill("Collected", Palette.Green, Palette.GreenBg, Palette.GreenLine)
+                "pending" -> Pill("Pending", Palette.Amber, Palette.AmberBg, Palette.AmberLine)
+                else -> Pill(statusLabel(payment.status), Palette.TextSoft, Palette.Fill, Palette.Line)
+            }
+        }
+        if (payment.items.isNotEmpty() || payment.installationCharge != null) {
+            Spacer(Modifier.height(12.dp))
+            payment.installationCharge?.let { charge ->
+                AmountLine(listOfNotNull("Installation", payment.installedBrandName).joinToString(" · "), money(charge))
+            }
+            payment.items.forEach { item ->
+                val qty = if (item.quantity == item.quantity.roundToLong().toDouble()) item.quantity.roundToLong().toString() else item.quantity.toString()
+                AmountLine("${item.name} × $qty", money(item.total))
+            }
+        }
+        HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(vertical = 12.dp))
+        DetailLine("Payment method", payment.methodName ?: "—")
+        DetailLine("Recorded by", payment.recordedByName ?: "—")
+        DetailLine("Date & time", parseInstant(payment.recordedAt)?.let { "${formatDay(it, Instant.now())}, ${formatTime(it)}" } ?: "—")
+    }
+}
+
+@Composable
+private fun AmountLine(label: String, amount: String) {
+    Row(Modifier.padding(vertical = 3.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text(amount, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Row(Modifier.padding(vertical = 3.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = Palette.TextSoft, modifier = Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun TimelineLine(event: TimelineEvent) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                EVENT_LABELS[event.eventType] ?: statusLabel(event.eventType),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
+            )
+            parseInstant(event.occurredAt)?.let {
+                Text("${formatDay(it, Instant.now())}, ${formatTime(it)}", style = MaterialTheme.typography.bodyMedium, color = Palette.TextSoft)
+            }
+        }
+        if (event.toStatus != null) {
+            Spacer(Modifier.height(4.dp))
+            val change = listOfNotNull(event.fromStatus?.let(::statusLabel), statusLabel(event.toStatus)).joinToString(" → ")
+            Text(change, style = MaterialTheme.typography.bodyMedium)
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(event.actorName ?: "System", style = MaterialTheme.typography.bodySmall, color = Palette.TextMuted)
+        if (!event.reason.isNullOrBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text("“${event.reason}”", style = MaterialTheme.typography.bodyMedium, color = Palette.TextSoft)
         }
     }
 }

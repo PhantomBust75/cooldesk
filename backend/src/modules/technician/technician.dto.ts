@@ -160,3 +160,29 @@ export class AppVersionQueryDto {
   @Min(0)
   versionCode!: number;
 }
+
+export const HISTORY_STATUSES = ['completed', 'resolved', 'resolved_on_revisit', 'needs_revisit', 'cancelled'] as const;
+
+export class HistoryQueryDto {
+  @IsOptional()
+  @IsEnum(HISTORY_STATUSES)
+  status?: (typeof HISTORY_STATUSES)[number];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  q?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  offset?: number;
+}
