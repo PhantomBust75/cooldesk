@@ -630,9 +630,10 @@ export class TechnicianService {
     await this.db.withTransaction(async (client) => {
       if (last.step === 'arrived') {
         const before = last.snapshot ?? {};
+        // No cast on visit_outcome: its enum is named differently on Neon (arrival_outcome) than in the migrations.
         await client.query(
           `UPDATE jobs
-           SET actual_arrival = $3, visit_outcome = $4::visit_outcome_type, late_by_minutes = $5,
+           SET actual_arrival = $3, visit_outcome = $4, late_by_minutes = $5,
                updated_at = NOW(), version = version + 1
            WHERE id = $1 AND organization_id = $2`,
           [
@@ -950,10 +951,12 @@ export class TechnicianService {
       )
       UPDATE jobs j
       SET actual_arrival = $3::timestamptz,
+          -- No cast: the j.visit_outcome branch gives the literals the column's own enum type,
+          -- which Neon names arrival_outcome and the migrations name visit_outcome_type.
           visit_outcome = CASE
             WHEN sched.at IS NULL THEN j.visit_outcome
-            WHEN $3::timestamptz <= sched.at + make_interval(mins => $4) THEN 'on_time'::visit_outcome_type
-            ELSE 'late'::visit_outcome_type
+            WHEN $3::timestamptz <= sched.at + make_interval(mins => $4) THEN 'on_time'
+            ELSE 'late'
           END,
           late_by_minutes = CASE
             WHEN sched.at IS NULL THEN j.late_by_minutes

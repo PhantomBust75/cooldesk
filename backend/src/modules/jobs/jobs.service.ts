@@ -3905,9 +3905,12 @@ export class JobsService {
       UPDATE jobs
       SET status = 'in_process',
           actual_arrival = NOW(),
+          -- No cast: Neon names this enum arrival_outcome, the migrations visit_outcome_type. The unreachable
+          -- ELSE gives the literals the column's own type.
           visit_outcome = CASE
-            WHEN NOW() <= $5::timestamptz + ($4::text || ' minutes')::interval THEN 'on_time'::visit_outcome_type
-            ELSE 'late'::visit_outcome_type
+            WHEN NOW() <= $5::timestamptz + ($4::text || ' minutes')::interval THEN 'on_time'
+            WHEN TRUE THEN 'late'
+            ELSE visit_outcome
           END,
           late_by_minutes = CASE
             WHEN NOW() <= $5::timestamptz + ($4::text || ' minutes')::interval THEN NULL
