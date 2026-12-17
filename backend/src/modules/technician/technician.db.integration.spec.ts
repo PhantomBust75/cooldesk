@@ -450,10 +450,36 @@ describeIfDb('Technician app API (real database)', () => {
       expect(failed.status).toBe(500);
       const none = await pg.query(`SELECT 1 FROM job_photos WHERE client_photo_id = $1`, [failedId]);
       expect(none.rowCount).toBe(0);
+
+      // The office sees the job's photos with short-lived links; Cloudinary photos get links, disk ones do not.
+      const staff = await request(app.getHttpServer()).post('/auth/login').send({ email: staffEmail, password });
+      const listed = await request(app.getHttpServer())
+        .get(`/office/jobs/${complaintJobId}/photos`)
+        .set(...bearer(staff.body.accessToken));
+      expect(listed.status).toBe(200);
+      const inCloud = listed.body.find((p: { id: string }) => p.id === ok.body.id);
+      expect(inCloud.technicianName).toBe('tech-a');
+      expect(inCloud.url).toContain('https://api.cloudinary.com/v1_1/demo/image/download?');
+      expect(inCloud.url).toContain('type=private');
+      expect(inCloud.thumbnailUrl).toContain('transformation=c_limit%2Cw_480');
+      expect(listed.body.some((p: { url: string | null }) => p.url === null)).toBe(true);
     } finally {
       fetchMock.mockRestore();
       delete process.env.CLOUDINARY_URL;
     }
+  });
+
+  it('shows job photos only to the office of the same company', async () => {
+    const asTechnician = await request(app.getHttpServer())
+      .get(`/office/jobs/${complaintJobId}/photos`)
+      .set(...bearer(tokenA));
+    expect(asTechnician.status).toBe(403);
+
+    const staff = await request(app.getHttpServer()).post('/auth/login').send({ email: staffEmail, password });
+    const unknownJob = await request(app.getHttpServer())
+      .get(`/office/jobs/${randomUUID()}/photos`)
+      .set(...bearer(staff.body.accessToken));
+    expect(unknownJob.status).toBe(404);
   });
 
   // ------------------------------------------------------ device, updates, scans

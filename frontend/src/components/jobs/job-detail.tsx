@@ -21,6 +21,7 @@ import { ApiError } from "@/lib/api/client";
 import { getAllowedNextStatuses } from "@/lib/jobs-state-machine";
 import { canProgressInstallation } from "@/lib/job-status-groups";
 import { Modal } from "@/components/ui/modal";
+import { JobPhotos } from "@/components/jobs/job-photos";
 import { StatusChip } from "@/components/ui/status-chip";
 import { fetchOfficeBrands, fetchPaymentMethods } from "@/lib/api/operations";
 import { fetchServiceItems } from "@/lib/api/service-items";
@@ -183,7 +184,7 @@ export function JobDetail({ jobId }: { jobId: string }) {
   );
 
   const [activeTab, setActiveTab] = useState<
-    "details" | "timeline" | "payment" | "review"
+    "details" | "timeline" | "photos" | "payment" | "review"
   >("details");
   const [actionsOpen, setActionsOpen] = useState<boolean>(false);
   const [copiedAll, setCopiedAll] = useState<boolean>(false);
@@ -701,8 +702,8 @@ export function JobDetail({ jobId }: { jobId: string }) {
               marginBottom: "24px",
             }}
           >
-            {(["details", "timeline", "payment", "review"] as const)
-              .filter((tab) => !(isTechnician && tab === "review"))
+            {(["details", "timeline", "photos", "payment", "review"] as const)
+              .filter((tab) => !(isTechnician && (tab === "review" || tab === "photos")))
               .map((tab) => (
                 <button
                   key={tab}
@@ -1293,6 +1294,9 @@ export function JobDetail({ jobId }: { jobId: string }) {
                 );
               })()
             : null}
+
+          {/* Photos tab */}
+          {activeTab === "photos" ? <JobPhotos jobId={jobId} /> : null}
 
           {/* Payment tab */}
           {activeTab === "payment" ? (

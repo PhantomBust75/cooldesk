@@ -223,3 +223,14 @@ export type JobExportRow = {
   payment: JobExportPayment | null;
   units: JobExportUnit[];
 };
+
+// A photo the technician took on the job. Links expire after an hour; they are null when the
+// photo is kept on the server's disk (local development without Cloudinary).
+export type JobPhoto = {
+  id: string;
+  technicianName: string;
+  takenAt: string | null;
+  uploadedAt: string;
+  thumbnailUrl: string | null;
+  url: string | null;
+};

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import { parseCloudinaryUrl, signParams, uploadPrivateImage } from './cloudinary';
+import { parseCloudinaryUrl, privateImageUrl, signParams, uploadPrivateImage } from './cloudinary';
 
 describe('parseCloudinaryUrl', () => {
   it('reads the key, secret and cloud name from the dashboard URL', () => {
@@ -27,6 +27,27 @@ describe('signParams', () => {
         'abcd',
       ),
     ).toBe('bfd09f95f331f558cbd1320e67aa8d488770583e');
+  });
+});
+
+describe('privateImageUrl', () => {
+  it('builds a signed, expiring link to a private image', () => {
+    const config = { cloudName: 'demo', apiKey: '1234', apiSecret: 'abcd' };
+    const url = new URL(
+      privateImageUrl(config, 'cooldesk/a/b', 'jpg', { expiresAt: 1315064110, transformation: 'c_limit,w_480', now: 1315060510_000 }),
+    );
+    expect(url.origin + url.pathname).toBe('https://api.cloudinary.com/v1_1/demo/image/download');
+    const signed = {
+      public_id: 'cooldesk/a/b',
+      format: 'jpg',
+      type: 'private',
+      timestamp: '1315060510',
+      expires_at: '1315064110',
+      transformation: 'c_limit,w_480',
+    };
+    for (const [key, value] of Object.entries(signed)) expect(url.searchParams.get(key)).toBe(value);
+    expect(url.searchParams.get('api_key')).toBe('1234');
+    expect(url.searchParams.get('signature')).toBe(signParams(signed, 'abcd'));
   });
 });
 

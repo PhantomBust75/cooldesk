@@ -7,6 +7,7 @@ import type {
   JobListQuery,
   JobRevisitItem,
   JobListResult,
+  JobPhoto,
   JobTimelineItem,
   OwnerOverrideInput,
   QuickCompleteJobInput,
@@ -306,6 +307,10 @@ export function ownerOverrideJobStatus(jobId: string, input: OwnerOverrideInput)
 
 export function quickCompleteJob(jobId: string, input: QuickCompleteJobInput): Promise<TransitionJobStatusResult> {
   return apiClient.post<TransitionJobStatusResult>(`/office/jobs/${jobId}/quick-complete`, input);
+}
+
+export function fetchJobPhotos(jobId: string): Promise<JobPhoto[]> {
+  return apiClient.get<JobPhoto[]>(`/office/jobs/${jobId}/photos`);
 }
 
 export async function fetchJobRevisits(jobId: string): Promise<JobRevisitItem[]> {

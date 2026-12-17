@@ -29,6 +29,26 @@ export function signParams(params: Record<string, string>, apiSecret: string): s
   return createHash('sha1').update(serialized + apiSecret).digest('hex');
 }
 
+// A signed link that shows a private image until expiresAt (Unix seconds); `transformation` can resize it.
+// https://cloudinary.com/documentation/control_access_to_media (private_download_url)
+export function privateImageUrl(
+  config: CloudinaryConfig,
+  publicId: string,
+  format: string,
+  options: { expiresAt: number; transformation?: string; now?: number },
+): string {
+  const params: Record<string, string> = {
+    public_id: publicId,
+    format,
+    type: 'private',
+    timestamp: String(Math.floor((options.now ?? Date.now()) / 1000)),
+    expires_at: String(options.expiresAt),
+  };
+  if (options.transformation) params.transformation = options.transformation;
+  const query = new URLSearchParams({ ...params, api_key: config.apiKey, signature: signParams(params, config.apiSecret) });
+  return `https://api.cloudinary.com/v1_1/${encodeURIComponent(config.cloudName)}/image/download?${query.toString()}`;
+}
+
 // Stored as a private asset: it has no public link, only signed API calls can fetch it.
 export async function uploadPrivateImage(
   config: CloudinaryConfig,

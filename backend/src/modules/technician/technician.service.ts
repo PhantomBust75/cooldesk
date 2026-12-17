@@ -8,7 +8,7 @@ import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { AppConfigService } from '../../shared/app-config.service';
-import { uploadPrivateImage } from '../../shared/cloudinary';
+import { privateImageUrl, uploadPrivateImage } from '../../shared/cloudinary';
 import { DatabaseService } from '../../shared/database.service';
 import { JobsService } from '../jobs/jobs.service';
 import { RequestContext } from '../security/request-context';
@@ -721,6 +721,51 @@ export class TechnicianService {
     );
 
     return { ok: true, id: inserted.rows[0].id, duplicate: false };
+  }
+
+  // Photos of a job for the office. Links expire after an hour; photos kept on the server's
+  // disk (local development without Cloudinary) come back without links.
+  async listJobPhotos(jobId: string, ctx: RequestContext) {
+    const job = await this.db.query(
+      `SELECT 1 FROM jobs WHERE id = $1 AND organization_id = $2 AND is_deleted = FALSE`,
+      [jobId, ctx.organizationId],
+    );
+    if ((job.rowCount ?? 0) === 0) {
+      throw new NotFoundException('Job not found');
+    }
+
+    const rows = await this.db.query<{
+      id: string;
+      storage_key: string;
+      content_type: string;
+      taken_at: Date | null;
+      created_at: Date;
+      technician_name: string;
+    }>(
+      `SELECT p.id, p.storage_key, p.content_type, p.taken_at, p.created_at, u.full_name AS technician_name
+       FROM job_photos p
+       JOIN users u ON u.id = p.technician_id
+       WHERE p.job_id = $1 AND p.organization_id = $2
+       ORDER BY COALESCE(p.taken_at, p.created_at), p.created_at`,
+      [jobId, ctx.organizationId],
+    );
+
+    const cloudinary = this.appConfig.cloudinary;
+    const expiresAt = Math.floor(Date.now() / 1000) + 60 * 60;
+    return rows.rows.map((row) => {
+      const publicId = row.storage_key.startsWith('cloudinary:') ? row.storage_key.slice('cloudinary:'.length) : null;
+      const format = row.content_type === 'image/png' ? 'png' : row.content_type === 'image/webp' ? 'webp' : 'jpg';
+      const link = (transformation?: string) =>
+        cloudinary && publicId ? privateImageUrl(cloudinary, publicId, format, { expiresAt, transformation }) : null;
+      return {
+        id: row.id,
+        technicianName: row.technician_name,
+        takenAt: row.taken_at,
+        uploadedAt: row.created_at,
+        thumbnailUrl: link('c_limit,w_480'),
+        url: link(),
+      };
+    });
   }
 
   // ---------------------------------------------------- device and updates
