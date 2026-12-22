@@ -2,6 +2,7 @@ package com.cooldesk.technician.ui.screens
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,6 +67,7 @@ import com.cooldesk.technician.util.formatTime
 import com.cooldesk.technician.util.navigateTo
 import com.cooldesk.technician.util.parseInstant
 import com.composables.icons.lucide.Camera
+import com.composables.icons.lucide.Images
 import com.composables.icons.lucide.Clock
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MapPin
@@ -93,7 +96,12 @@ fun JobDetailScreen(
     val onShift by vm.onShift.collectAsStateWithLifecycle()
     val online by vm.online.collectAsStateWithLifecycle()
 
-    LaunchedEffect(jobId) { vm.loadJob(jobId) }
+    // A full sync (one runs after every photo is sent) drops the saved copy of a job that is no longer
+    // current, such as a finished job opened from History. Load it again instead of leaving a spinner
+    // up, and keep showing the job meanwhile.
+    LaunchedEffect(jobId, detail == null) { if (detail == null) vm.loadJob(jobId) }
+    var lastShown by remember(jobId) { mutableStateOf<JobDetail?>(null) }
+    LaunchedEffect(detail) { detail?.let { lastShown = it } }
 
     // The camera app writes into this file; remembered across a screen turn or the app being closed meanwhile.
     var cameraPath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -101,6 +109,14 @@ fun JobDetailScreen(
         val path = cameraPath
         cameraPath = null
         if (taken && path != null) vm.addPhoto(jobId, File(path)) else if (path != null) File(path).delete()
+    }
+
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_GALLERY_PHOTOS)) { uris ->
+        if (uris.isNotEmpty()) vm.addGalleryPhotos(jobId, uris)
+    }
+
+    fun pickFromGallery() {
+        gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
     fun takePhoto() {
@@ -112,7 +128,7 @@ fun JobDetailScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(Palette.Paper)) {
         TopBar("Job", onBack)
-        val job = detail
+        val job = detail ?: lastShown
         if (job == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (online) {
@@ -186,6 +202,7 @@ fun JobDetailScreen(
                 waiting = pendingPhotos,
                 canAdd = job.status != "cancelled",
                 onTake = ::takePhoto,
+                onPick = ::pickFromGallery,
             )
 
             if (job.steps.isNotEmpty()) {
@@ -308,7 +325,7 @@ private fun HeadingRow(icon: ImageVector, text: String) {
 }
 
 @Composable
-private fun PhotosCard(saved: Int, waiting: Int, canAdd: Boolean, onTake: () -> Unit) {
+private fun PhotosCard(saved: Int, waiting: Int, canAdd: Boolean, onTake: () -> Unit, onPick: () -> Unit) {
     AppCard {
         HeadingRow(Lucide.Camera, "Photos")
         Spacer(Modifier.height(6.dp))
@@ -325,9 +342,14 @@ private fun PhotosCard(saved: Int, waiting: Int, canAdd: Boolean, onTake: () -> 
         if (canAdd) {
             Spacer(Modifier.height(14.dp))
             OutlineButton("Take a photo", onClick = onTake, icon = Lucide.Camera, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(10.dp))
+            OutlineButton("Choose from gallery", onClick = onPick, icon = Lucide.Images, modifier = Modifier.fillMaxWidth())
         }
     }
 }
+
+/** Photos one gallery pick may add, so a slip of the finger cannot queue hundreds. */
+private const val MAX_GALLERY_PHOTOS = 10
 
 private val FINISHED_STATUSES = setOf("completed", "resolved", "resolved_on_revisit", "needs_revisit", "cancelled")
 

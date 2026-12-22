@@ -1,6 +1,7 @@
 package com.cooldesk.technician.ui
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cooldesk.technician.AppContainer
@@ -131,6 +132,14 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     fun addPhoto(jobId: String, file: File) {
         container.appScope.launch {
             if (!repo.addPhoto(jobId, file)) localMessages.emit("The photo could not be saved. Please try again.")
+        }
+    }
+
+    fun addGalleryPhotos(jobId: String, uris: List<Uri>) {
+        container.appScope.launch {
+            val missed = uris.size - repo.addGalleryPhotos(jobId, uris)
+            if (missed == uris.size) localMessages.emit("The photos could not be saved. Please try again.")
+            else if (missed > 0) localMessages.emit("$missed of the photos could not be saved. Please try them again.")
         }
     }
 

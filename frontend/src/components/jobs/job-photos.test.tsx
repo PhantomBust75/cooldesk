@@ -1,4 +1,4 @@
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { vi, describe, it, expect, afterEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { JobPhotos } from "./job-photos";
@@ -6,12 +6,13 @@ import * as jobsApi from "@/lib/api/jobs";
 import type { JobPhoto } from "@/types/jobs";
 
 vi.mock("@/lib/api/jobs");
+vi.mock("@/lib/shrink-photo", () => ({ shrinkPhoto: vi.fn(async () => new Blob(["small"], { type: "image/jpeg" })) }));
 
-function renderPhotos() {
+function renderPhotos(props: { forTechnician?: boolean; canAdd?: boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <JobPhotos jobId="job-1" />
+      <JobPhotos jobId="job-1" {...props} />
     </QueryClientProvider>,
   );
 }
@@ -63,5 +64,48 @@ describe("JobPhotos", () => {
     renderPhotos();
 
     expect(await screen.findByText(/No photos yet/)).toBeTruthy();
+  });
+
+  it("gives the office no upload buttons", async () => {
+    vi.mocked(jobsApi.fetchJobPhotos).mockResolvedValue([]);
+
+    renderPhotos();
+
+    await screen.findByText(/No photos yet/);
+    expect(screen.queryByText("Take a photo")).toBeNull();
+    expect(screen.queryByText("Choose from gallery")).toBeNull();
+  });
+
+  it("lets a technician take a photo or pick several from the gallery", async () => {
+    vi.mocked(jobsApi.fetchMyJobPhotos).mockResolvedValue([]);
+    vi.mocked(jobsApi.uploadJobPhoto).mockResolvedValue({ ok: true, id: "new", duplicate: false });
+
+    renderPhotos({ forTechnician: true, canAdd: true });
+
+    expect(await screen.findByText("Take a photo")).toBeTruthy();
+    expect(screen.getByText("Choose from gallery")).toBeTruthy();
+    expect(screen.getByTestId("photo-camera-input").getAttribute("capture")).toBe("environment");
+    const gallery = screen.getByTestId("photo-gallery-input");
+    expect(gallery.hasAttribute("multiple")).toBe(true);
+
+    const files = [
+      new File(["a"], "a.jpg", { type: "image/jpeg", lastModified: Date.parse("2026-12-22T10:00:00Z") }),
+      new File(["b"], "b.jpg", { type: "image/jpeg" }),
+    ];
+    fireEvent.change(gallery, { target: { files } });
+
+    await waitFor(() => expect(jobsApi.uploadJobPhoto).toHaveBeenCalledTimes(2));
+    expect(jobsApi.uploadJobPhoto).toHaveBeenCalledWith("job-1", expect.any(Blob), expect.any(String), "2026-12-22T10:00:00.000Z");
+    expect(jobsApi.fetchMyJobPhotos).toHaveBeenCalledWith("job-1");
+    expect(jobsApi.fetchJobPhotos).not.toHaveBeenCalled();
+  });
+
+  it("hides the upload buttons when the job cannot take photos", async () => {
+    vi.mocked(jobsApi.fetchMyJobPhotos).mockResolvedValue([]);
+
+    renderPhotos({ forTechnician: true, canAdd: false });
+
+    await screen.findByText("No photos yet.");
+    expect(screen.queryByText("Take a photo")).toBeNull();
   });
 });

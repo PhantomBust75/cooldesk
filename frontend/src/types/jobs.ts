@@ -234,3 +234,5 @@ export type JobPhoto = {
   thumbnailUrl: string | null;
   url: string | null;
 };
+
+export type UploadedJobPhoto = { ok: boolean; id: string; duplicate: boolean };

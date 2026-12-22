@@ -8,6 +8,7 @@ import type {
   JobRevisitItem,
   JobListResult,
   JobPhoto,
+  UploadedJobPhoto,
   JobTimelineItem,
   OwnerOverrideInput,
   QuickCompleteJobInput,
@@ -311,6 +312,24 @@ export function quickCompleteJob(jobId: string, input: QuickCompleteJobInput): P
 
 export function fetchJobPhotos(jobId: string): Promise<JobPhoto[]> {
   return apiClient.get<JobPhoto[]>(`/office/jobs/${jobId}/photos`);
+}
+
+export function fetchMyJobPhotos(jobId: string): Promise<JobPhoto[]> {
+  return apiClient.get<JobPhoto[]>(`/technician/my-jobs/${jobId}/photos`);
+}
+
+// clientPhotoId lets a resent photo be stored only once.
+export function uploadJobPhoto(
+  jobId: string,
+  photo: Blob,
+  clientPhotoId: string,
+  takenAt: string,
+): Promise<UploadedJobPhoto> {
+  const form = new FormData();
+  form.append("clientPhotoId", clientPhotoId);
+  form.append("takenAt", takenAt);
+  form.append("photo", photo, "photo.jpg");
+  return apiClient.post<UploadedJobPhoto>(`/technician/my-jobs/${jobId}/photos`, form);
 }
 
 export async function fetchJobRevisits(jobId: string): Promise<JobRevisitItem[]> {

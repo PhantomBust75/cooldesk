@@ -76,8 +76,10 @@ async function request<T>(
     : '';
   const fullPath = queryString ? `${normalizedPath}?${queryString}` : normalizedPath;
 
+  // A file upload sends FormData, and the browser writes its own multipart Content-Type.
+  const isForm = typeof FormData !== "undefined" && body instanceof FormData;
   const requestHeaders: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(isForm ? {} : { "Content-Type": "application/json" }),
     ...headers,
   };
 
@@ -91,7 +93,7 @@ async function request<T>(
   const response = await fetch(`${API_BASE_URL}${fullPath}`, {
     method,
     headers: requestHeaders,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
     cache: "no-store",
   });
 

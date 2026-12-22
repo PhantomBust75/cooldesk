@@ -1,6 +1,7 @@
 package com.cooldesk.technician.data
 
 import android.content.Context
+import android.net.Uri
 import com.cooldesk.technician.BuildConfig
 import com.cooldesk.technician.data.api.Api
 import com.cooldesk.technician.data.api.AppJson
@@ -297,6 +298,22 @@ class Repository(
         read<JobDetail>("job:$jobId")?.let { write("job:$jobId", it.copy(photoCount = it.photoCount + 1)) }
         kickSync()
         true
+    }
+
+    /** Queues photos picked from the gallery like camera photos; returns how many could be read. */
+    suspend fun addGalleryPhotos(jobId: String, uris: List<Uri>): Int = withContext(Dispatchers.IO) {
+        var added = 0
+        for (uri in uris) {
+            val stored = Photos.compressFromGallery(context, uri) ?: continue
+            val takenAt = Photos.takenAt(context, uri) ?: Instant.now()
+            enqueue(OutboxEntity.KIND_PHOTO, jobId, newId(), payload = takenAt.toString(), filePath = stored.path)
+            added++
+        }
+        if (added > 0) {
+            read<JobDetail>("job:$jobId")?.let { write("job:$jobId", it.copy(photoCount = it.photoCount + added)) }
+            kickSync()
+        }
+        added
     }
 
     // ---- talking to the server

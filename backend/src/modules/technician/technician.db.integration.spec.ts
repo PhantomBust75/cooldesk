@@ -285,6 +285,8 @@ describeIfDb('Technician app API (real database)', () => {
       .field('clientPhotoId', `photo-${randomUUID()}`)
       .attach('photo', Buffer.from('fake'), { filename: 'a.jpg', contentType: 'image/jpeg' });
     expect(photo.status).toBe(404);
+    const photos = await request(app.getHttpServer()).get(`/technician/my-jobs/${otherJobId}/photos`).set(...bearer(tokenA));
+    expect(photos.status).toBe(404);
   });
 
   it('rejects fields the app is not supposed to send', async () => {
@@ -547,6 +549,15 @@ describeIfDb('Technician app API (real database)', () => {
       .get(`/office/jobs/${randomUUID()}/photos`)
       .set(...bearer(staff.body.accessToken));
     expect(unknownJob.status).toBe(404);
+  });
+
+  it('shows a technician the photos of their own job', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/technician/my-jobs/${complaintJobId}/photos`)
+      .set(...bearer(tokenA));
+    expect(res.status).toBe(200);
+    expect(res.body.length).toBeGreaterThan(0);
+    expect(res.body[0]).toEqual(expect.objectContaining({ id: expect.any(String), technicianName: expect.any(String) }));
   });
 
   // ------------------------------------------------------ device, updates, scans

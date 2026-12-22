@@ -703,7 +703,7 @@ export function JobDetail({ jobId }: { jobId: string }) {
             }}
           >
             {(["details", "timeline", "photos", "payment", "review"] as const)
-              .filter((tab) => !(isTechnician && (tab === "review" || tab === "photos")))
+              .filter((tab) => !(isTechnician && tab === "review"))
               .map((tab) => (
                 <button
                   key={tab}
@@ -1296,7 +1296,9 @@ export function JobDetail({ jobId }: { jobId: string }) {
             : null}
 
           {/* Photos tab */}
-          {activeTab === "photos" ? <JobPhotos jobId={jobId} /> : null}
+          {activeTab === "photos" ? (
+            <JobPhotos jobId={jobId} forTechnician={isTechnician} canAdd={detail.status !== "cancelled"} />
+          ) : null}
 
           {/* Payment tab */}
           {activeTab === "payment" ? (

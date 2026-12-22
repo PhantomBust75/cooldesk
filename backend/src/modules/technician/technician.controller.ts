@@ -133,6 +133,13 @@ export class TechnicianController {
     return this.technicianService.uploadPhoto(id, file, body, req.context);
   }
 
+  @Get('technician/my-jobs/:id/photos')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('technician')
+  listMyJobPhotos(@Param('id', new ParseUUIDPipe()) id: string, @Req() req: UserRequest) {
+    return this.technicianService.listMyJobPhotos(id, req.context);
+  }
+
   @Get('office/jobs/:id/photos')
   @UseGuards(TenantGuard, RolesGuard)
   @Roles('owner', 'office_staff')

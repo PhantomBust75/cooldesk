@@ -803,6 +803,12 @@ export class TechnicianService {
     return { ok: true, id: inserted.rows[0].id, duplicate: false };
   }
 
+  // The same list for a technician, limited to jobs they are or were on (the web portal shows it).
+  async listMyJobPhotos(jobId: string, ctx: RequestContext) {
+    await this.assertCanAttachPhoto(jobId, ctx);
+    return this.listJobPhotos(jobId, ctx);
+  }
+
   // Photos of a job for the office. Drive photos get lasting signed links; photos kept on the
   // server's disk (local development without Google Drive) come back without links.
   async listJobPhotos(jobId: string, ctx: RequestContext) {
