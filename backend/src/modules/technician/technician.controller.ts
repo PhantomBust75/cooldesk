@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Post,
@@ -140,9 +141,11 @@ export class TechnicianController {
   }
 
   // No login: the web app shows these in <img> tags, so the link's own signature is the permission.
+  // A photo never changes, so browsers may keep it for a week instead of asking Drive again.
   @Get('photos/:id')
+  @Header('Cache-Control', 'private, max-age=604800, immutable')
   async photoFile(@Param('id', new ParseUUIDPipe()) id: string, @Query() query: PhotoLinkQueryDto) {
-    const photo = await this.technicianService.photoFile(id, query.exp, query.sig);
+    const photo = await this.technicianService.photoFile(id, query.sig);
     return new StreamableFile(photo.buffer, { type: photo.contentType, disposition: 'inline', length: photo.buffer.length });
   }
 

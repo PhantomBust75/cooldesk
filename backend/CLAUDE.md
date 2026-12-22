@@ -122,7 +122,7 @@ Loaded via `ConfigModule` — `.env.local` overrides `.env`:
 | `PORT` | No | Listen port (default 3001) |
 | `GOOGLE_DRIVE_CLIENT_ID` / `GOOGLE_DRIVE_CLIENT_SECRET` / `GOOGLE_DRIVE_REFRESH_TOKEN` | No | OAuth client (Google Cloud project `cooldesk-518513`, Desktop app type, published "In production") and the refresh token from a one-time sign-in with the `drive.file` scope. When all three are set, technician job photos go to that account's Drive under `CoolDesk Photos/<date> <customer> (<type>)/` (`job_photos.storage_key` = `gdrive:<file_id>`). If the token stops working (access withdrawn, or the app set back to "Testing"), uploads fail until a new sign-in |
 | `GOOGLE_DRIVE_FOLDER_NAME` | No | Name of the top Drive folder (default `CoolDesk Photos`) |
-| `API_PUBLIC_URL` | No | Public origin of this API, used in the signed `/photos/:id` links the web app opens. Falls back to Render's `RENDER_EXTERNAL_URL`, then `http://localhost:$PORT` |
+| `API_PUBLIC_URL` | No | Public origin of this API, used in the signed `/photos/:id` links the web app opens (they never expire). Falls back to Render's `RENDER_EXTERNAL_URL`, then `http://localhost:$PORT` |
 | `PHOTO_STORAGE_DIR` | No | Where technician job photos are written when Google Drive is not set up (default `./uploads`) |
 | `FCM_SERVICE_ACCOUNT_JSON` / `FCM_SERVICE_ACCOUNT_FILE` | No | Firebase service-account key (inline JSON, or a path to the file). Technician push notifications are off when neither is set |
 | `WEB_APP_URL` | No | Web app origin (https, or http on localhost) that browser notifications open when clicked. Browser push also needs the Firebase key above |

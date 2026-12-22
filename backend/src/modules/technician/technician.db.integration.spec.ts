@@ -506,7 +506,7 @@ describeIfDb('Technician app API (real database)', () => {
       // The job folder was found once and reused, not created again.
       expect(calls.filter((c) => c.url === 'https://www.googleapis.com/drive/v3/files?fields=id')).toHaveLength(2);
 
-      // The office gets an expiring link on this API for Drive photos; disk ones get no link.
+      // The office gets a lasting signed link on this API for Drive photos; disk ones get no link.
       const staff = await request(app.getHttpServer()).post('/auth/login').send({ email: staffEmail, password });
       const listed = await request(app.getHttpServer())
         .get(`/office/jobs/${complaintJobId}/photos`)
@@ -514,7 +514,7 @@ describeIfDb('Technician app API (real database)', () => {
       expect(listed.status).toBe(200);
       const inDrive = listed.body.find((p: { id: string }) => p.id === ok.body.id);
       expect(inDrive.technicianName).toBe('tech-a');
-      expect(inDrive.url).toMatch(new RegExp(`^https://api\\.example\\.com/photos/${ok.body.id}\\?exp=\\d+&sig=[0-9a-f]{64}$`));
+      expect(inDrive.url).toMatch(new RegExp(`^https://api\\.example\\.com/photos/${ok.body.id}\\?sig=[0-9a-f]{64}$`));
       expect(inDrive.thumbnailUrl).toBe(inDrive.url);
       expect(listed.body.some((p: { url: string | null }) => p.url === null)).toBe(true);
 
@@ -523,6 +523,7 @@ describeIfDb('Technician app API (real database)', () => {
       const image = await request(app.getHttpServer()).get(path);
       expect(image.status).toBe(200);
       expect(image.headers['content-type']).toBe('image/jpeg');
+      expect(image.headers['cache-control']).toBe('private, max-age=604800, immutable');
       expect(Buffer.from(image.body).toString()).toBe('jpeg-bytes');
       const tampered = await request(app.getHttpServer()).get(path.replace(/sig=[0-9a-f]{64}/, `sig=${'0'.repeat(64)}`));
       expect(tampered.status).toBe(403);

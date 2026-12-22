@@ -135,11 +135,6 @@ export class UploadPhotoDto {
 }
 
 export class PhotoLinkQueryDto {
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  exp!: number;
-
   @IsString()
   @Matches(/^[0-9a-f]{64}$/)
   sig!: string;

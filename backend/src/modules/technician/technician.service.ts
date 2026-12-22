@@ -803,8 +803,8 @@ export class TechnicianService {
     return { ok: true, id: inserted.rows[0].id, duplicate: false };
   }
 
-  // Photos of a job for the office. Links expire after an hour; photos kept on the server's
-  // disk (local development without Google Drive) come back without links.
+  // Photos of a job for the office. Drive photos get lasting signed links; photos kept on the
+  // server's disk (local development without Google Drive) come back without links.
   async listJobPhotos(jobId: string, ctx: RequestContext) {
     const job = await this.db.query(
       `SELECT 1 FROM jobs WHERE id = $1 AND organization_id = $2 AND is_deleted = FALSE`,
@@ -830,10 +830,9 @@ export class TechnicianService {
       [jobId, ctx.organizationId],
     );
 
-    const expiresAt = Math.floor(Date.now() / 1000) + 60 * 60;
     return rows.rows.map((row) => {
       const url = row.storage_key.startsWith('gdrive:')
-        ? signedPhotoUrl(this.appConfig.apiPublicUrl, this.appConfig.jwtUserSecret, row.id, expiresAt)
+        ? signedPhotoUrl(this.appConfig.apiPublicUrl, this.appConfig.jwtUserSecret, row.id)
         : null;
       return {
         id: row.id,
@@ -847,9 +846,9 @@ export class TechnicianService {
   }
 
   // The image behind a signed link from listJobPhotos, for photos kept in Google Drive.
-  async photoFile(photoId: string, expiresAt: number, sig: string): Promise<{ buffer: Buffer; contentType: string }> {
-    if (!isValidPhotoLink(this.appConfig.jwtUserSecret, photoId, expiresAt, sig)) {
-      throw new ForbiddenException('This photo link has expired. Reload the page.');
+  async photoFile(photoId: string, sig: string): Promise<{ buffer: Buffer; contentType: string }> {
+    if (!isValidPhotoLink(this.appConfig.jwtUserSecret, photoId, sig)) {
+      throw new ForbiddenException('This photo link is not valid.');
     }
     const result = await this.db.query<{ storage_key: string; content_type: string }>(
       `SELECT storage_key, content_type FROM job_photos WHERE id = $1`,
