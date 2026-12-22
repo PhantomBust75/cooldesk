@@ -80,7 +80,7 @@ export function JobPhotos({ jobId }: { jobId: string }) {
             title="Open full size"
             style={frame}
           >
-            {/* Signed, expiring Cloudinary links: next/image would cache and re-host them. */}
+            {/* Signed, expiring links to the API: next/image would cache and re-host them. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={photo.thumbnailUrl}

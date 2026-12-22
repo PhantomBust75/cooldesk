@@ -29,8 +29,8 @@ describe("JobPhotos", () => {
         technicianName: "Imran Khan",
         takenAt: "2026-12-17T08:00:00Z",
         uploadedAt: "2026-12-17T08:01:00Z",
-        thumbnailUrl: "https://api.cloudinary.com/thumb",
-        url: "https://api.cloudinary.com/full",
+        thumbnailUrl: "https://api.example.com/photos/1?sig=thumb",
+        url: "https://api.example.com/photos/1?sig=full",
       },
     ];
     vi.mocked(jobsApi.fetchJobPhotos).mockResolvedValue(photos);
@@ -38,9 +38,9 @@ describe("JobPhotos", () => {
     renderPhotos();
 
     const image = await screen.findByRole("img");
-    expect(image.getAttribute("src")).toBe("https://api.cloudinary.com/thumb");
+    expect(image.getAttribute("src")).toBe("https://api.example.com/photos/1?sig=thumb");
     const link = screen.getByTitle("Open full size");
-    expect(link.getAttribute("href")).toBe("https://api.cloudinary.com/full");
+    expect(link.getAttribute("href")).toBe("https://api.example.com/photos/1?sig=full");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(screen.getByText("Imran Khan")).toBeTruthy();
     expect(jobsApi.fetchJobPhotos).toHaveBeenCalledWith("job-1");

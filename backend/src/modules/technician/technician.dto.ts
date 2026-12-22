@@ -14,6 +14,7 @@ import {
   IsString,
   IsUUID,
   Length,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -131,6 +132,17 @@ export class UploadPhotoDto {
   @IsOptional()
   @IsISO8601()
   takenAt?: string;
+}
+
+export class PhotoLinkQueryDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  exp!: number;
+
+  @IsString()
+  @Matches(/^[0-9a-f]{64}$/)
+  sig!: string;
 }
 
 export class RegisterDeviceDto {

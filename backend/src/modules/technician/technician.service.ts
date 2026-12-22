@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -8,8 +9,9 @@ import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { AppConfigService } from '../../shared/app-config.service';
-import { privateImageUrl, uploadPrivateImage } from '../../shared/cloudinary';
 import { DatabaseService } from '../../shared/database.service';
+import { GoogleDriveService } from '../../shared/google-drive.service';
+import { isValidPhotoLink, signedPhotoUrl } from '../../shared/photo-links';
 import { JobsService } from '../jobs/jobs.service';
 import { RequestContext } from '../security/request-context';
 import { TenantConfigService } from '../settings/tenant-config.service';
@@ -67,6 +69,7 @@ export class TechnicianService {
     private readonly config: TenantConfigService,
     private readonly appConfig: AppConfigService,
     private readonly jobs: JobsService,
+    private readonly drive: GoogleDriveService,
   ) {}
 
   // ---------------------------------------------------------------- config
@@ -763,14 +766,17 @@ export class TechnicianService {
 
     await this.assertCanAttachPhoto(jobId, ctx);
 
+    const extension = file.mimetype === 'image/png' ? 'png' : file.mimetype === 'image/webp' ? 'webp' : 'jpg';
     let storageKey: string;
-    const cloudinary = this.appConfig.cloudinary;
-    if (cloudinary) {
-      const publicId = `cooldesk/${ctx.organizationId}/${jobId}/${randomUUID()}`;
-      await uploadPrivateImage(cloudinary, publicId, file);
-      storageKey = `cloudinary:${publicId}`;
+    if (this.drive.enabled) {
+      const job = await this.photoFolderName(jobId, ctx.organizationId);
+      const fileId = await this.drive.uploadJobPhoto(
+        { id: jobId, folderName: job.folderName },
+        `${job.datePrefix} ${randomUUID().slice(0, 8)}.${extension}`,
+        file,
+      );
+      storageKey = `gdrive:${fileId}`;
     } else {
-      const extension = file.mimetype === 'image/png' ? 'png' : file.mimetype === 'image/webp' ? 'webp' : 'jpg';
       storageKey = path.posix.join(ctx.organizationId, jobId, `${randomUUID()}.${extension}`);
       const target = path.join(this.appConfig.photoStorageDir, ...storageKey.split('/'));
       await fs.mkdir(path.dirname(target), { recursive: true });
@@ -798,7 +804,7 @@ export class TechnicianService {
   }
 
   // Photos of a job for the office. Links expire after an hour; photos kept on the server's
-  // disk (local development without Cloudinary) come back without links.
+  // disk (local development without Google Drive) come back without links.
   async listJobPhotos(jobId: string, ctx: RequestContext) {
     const job = await this.db.query(
       `SELECT 1 FROM jobs WHERE id = $1 AND organization_id = $2 AND is_deleted = FALSE`,
@@ -824,22 +830,37 @@ export class TechnicianService {
       [jobId, ctx.organizationId],
     );
 
-    const cloudinary = this.appConfig.cloudinary;
     const expiresAt = Math.floor(Date.now() / 1000) + 60 * 60;
     return rows.rows.map((row) => {
-      const publicId = row.storage_key.startsWith('cloudinary:') ? row.storage_key.slice('cloudinary:'.length) : null;
-      const format = row.content_type === 'image/png' ? 'png' : row.content_type === 'image/webp' ? 'webp' : 'jpg';
-      const link = (transformation?: string) =>
-        cloudinary && publicId ? privateImageUrl(cloudinary, publicId, format, { expiresAt, transformation }) : null;
+      const url = row.storage_key.startsWith('gdrive:')
+        ? signedPhotoUrl(this.appConfig.apiPublicUrl, this.appConfig.jwtUserSecret, row.id, expiresAt)
+        : null;
       return {
         id: row.id,
         technicianName: row.technician_name,
         takenAt: row.taken_at,
         uploadedAt: row.created_at,
-        thumbnailUrl: link('c_limit,w_480'),
-        url: link(),
+        thumbnailUrl: url,
+        url,
       };
     });
+  }
+
+  // The image behind a signed link from listJobPhotos, for photos kept in Google Drive.
+  async photoFile(photoId: string, expiresAt: number, sig: string): Promise<{ buffer: Buffer; contentType: string }> {
+    if (!isValidPhotoLink(this.appConfig.jwtUserSecret, photoId, expiresAt, sig)) {
+      throw new ForbiddenException('This photo link has expired. Reload the page.');
+    }
+    const result = await this.db.query<{ storage_key: string; content_type: string }>(
+      `SELECT storage_key, content_type FROM job_photos WHERE id = $1`,
+      [photoId],
+    );
+    const row = result.rows[0];
+    if (!row || !row.storage_key.startsWith('gdrive:')) {
+      throw new NotFoundException('Photo not found');
+    }
+    const buffer = await this.drive.download(row.storage_key.slice('gdrive:'.length));
+    return { buffer, contentType: row.content_type };
   }
 
   // ---------------------------------------------------- device and updates
@@ -1151,6 +1172,21 @@ export class TechnicianService {
         [ctx.organizationId, job.id, JSON.stringify({ jobId: job.id, reason: reasonText })],
       );
     });
+  }
+
+  // Drive folder per job, e.g. "2026-12-22 Usman Ali (complaint)", dated in the organisation's timezone.
+  private async photoFolderName(jobId: string, organizationId: string) {
+    const timezone = await this.timezone(organizationId);
+    const result = await this.db.query<{ customer_name: string; type: string; scheduled: string; today: string }>(
+      `SELECT customer_name, type::text AS type,
+              to_char(COALESCE(scheduled_at, created_at) AT TIME ZONE $3, 'YYYY-MM-DD') AS scheduled,
+              to_char(NOW() AT TIME ZONE $3, 'YYYY-MM-DD') AS today
+       FROM jobs WHERE id = $1 AND organization_id = $2 AND is_deleted = FALSE`,
+      [jobId, organizationId, timezone],
+    );
+    const job = result.rows[0];
+    const customer = job.customer_name.replace(/[\\/]/g, '-').trim().slice(0, 80);
+    return { folderName: `${job.scheduled} ${customer} (${job.type})`, datePrefix: job.today };
   }
 
   private async assertCanAttachPhoto(jobId: string, ctx: RequestContext): Promise<void> {

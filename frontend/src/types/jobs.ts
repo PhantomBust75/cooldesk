@@ -225,7 +225,7 @@ export type JobExportRow = {
 };
 
 // A photo the technician took on the job. Links expire after an hour; they are null when the
-// photo is kept on the server's disk (local development without Cloudinary).
+// photo is kept on the server's disk (local development without Google Drive).
 export type JobPhoto = {
   id: string;
   technicianName: string;

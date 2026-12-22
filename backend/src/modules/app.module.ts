@@ -36,6 +36,7 @@ import { TechnicianController } from './technician/technician.controller';
 import { TechnicianService } from './technician/technician.service';
 import { PushService } from './technician/push.service';
 import { WebPushService } from './notifications/web-push.service';
+import { GoogleDriveService } from '../shared/google-drive.service';
 
 @Module({
   imports: [
@@ -79,6 +80,7 @@ import { WebPushService } from './notifications/web-push.service';
     TechnicianService,
     PushService,
     WebPushService,
+    GoogleDriveService,
     TenantGuard,
     RolesGuard,
     PlatformAdminGuard,

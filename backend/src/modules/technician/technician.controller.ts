@@ -8,6 +8,7 @@ import {
   Put,
   Query,
   Req,
+  StreamableFile,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -20,6 +21,7 @@ import { TenantGuard } from '../security/tenant.guard';
 import {
   AppVersionQueryDto,
   HistoryQueryDto,
+  PhotoLinkQueryDto,
   RecordStepDto,
   RegisterDeviceDto,
   SubmitLocationsDto,
@@ -135,6 +137,13 @@ export class TechnicianController {
   @Roles('owner', 'office_staff')
   listJobPhotos(@Param('id', new ParseUUIDPipe()) id: string, @Req() req: UserRequest) {
     return this.technicianService.listJobPhotos(id, req.context);
+  }
+
+  // No login: the web app shows these in <img> tags, so the link's own signature is the permission.
+  @Get('photos/:id')
+  async photoFile(@Param('id', new ParseUUIDPipe()) id: string, @Query() query: PhotoLinkQueryDto) {
+    const photo = await this.technicianService.photoFile(id, query.exp, query.sig);
+    return new StreamableFile(photo.buffer, { type: photo.contentType, disposition: 'inline', length: photo.buffer.length });
   }
 
   @Put('technician/device')

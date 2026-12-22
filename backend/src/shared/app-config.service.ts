@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { CloudinaryConfig, parseCloudinaryUrl } from './cloudinary';
+import type { GoogleDriveConfig } from './google-drive.service';
 
 @Injectable()
 export class AppConfigService {
@@ -24,15 +24,33 @@ export class AppConfigService {
     return this.require('JWT_PLATFORM_SECRET');
   }
 
-  // Where technician job photos are written when CLOUDINARY_URL is not set (local development).
+  // Where technician job photos are written when Google Drive is not set up (local development).
   get photoStorageDir(): string {
     return this.configService.get<string>('PHOTO_STORAGE_DIR') || './uploads';
   }
 
-  // Cloudinary account that stores technician job photos in production.
-  get cloudinary(): CloudinaryConfig | undefined {
-    const url = this.configService.get<string>('CLOUDINARY_URL');
-    return url ? parseCloudinaryUrl(url) : undefined;
+  // Google account whose Drive stores technician job photos in production.
+  // The refresh token comes from a one-time OAuth sign-in with the drive.file scope.
+  get googleDrive(): GoogleDriveConfig | undefined {
+    const clientId = this.configService.get<string>('GOOGLE_DRIVE_CLIENT_ID');
+    const clientSecret = this.configService.get<string>('GOOGLE_DRIVE_CLIENT_SECRET');
+    const refreshToken = this.configService.get<string>('GOOGLE_DRIVE_REFRESH_TOKEN');
+    if (!clientId || !clientSecret || !refreshToken) return undefined;
+    return {
+      clientId,
+      clientSecret,
+      refreshToken,
+      rootFolderName: this.configService.get<string>('GOOGLE_DRIVE_FOLDER_NAME') || 'CoolDesk Photos',
+    };
+  }
+
+  // Public address of this API, for photo links the web app opens directly. Render sets RENDER_EXTERNAL_URL.
+  get apiPublicUrl(): string {
+    const value =
+      this.configService.get<string>('API_PUBLIC_URL') ||
+      this.configService.get<string>('RENDER_EXTERNAL_URL') ||
+      `http://localhost:${this.configService.get<string>('PORT') || 3001}`;
+    return value.replace(/\/+$/, '');
   }
 
   // Firebase service-account key, inline or as a file path. Push notifications stay off when neither is set.

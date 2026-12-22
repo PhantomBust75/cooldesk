@@ -444,11 +444,33 @@ describeIfDb('Technician app API (real database)', () => {
     expect(notAnImage.status).toBe(400);
   });
 
-  it('sends photos to Cloudinary as private assets when it is set up', async () => {
-    process.env.CLOUDINARY_URL = 'cloudinary://1234:abcd@demo';
-    const fetchMock = jest.spyOn(globalThis, 'fetch');
+  it('sends photos to the Google Drive folder of their job when Drive is set up', async () => {
+    process.env.GOOGLE_DRIVE_CLIENT_ID = 'client-id';
+    process.env.GOOGLE_DRIVE_CLIENT_SECRET = 'client-secret';
+    process.env.GOOGLE_DRIVE_REFRESH_TOKEN = 'refresh-token';
+    process.env.API_PUBLIC_URL = 'https://api.example.com';
+    const realFetch = globalThis.fetch;
+    const calls: { url: string; init?: RequestInit }[] = [];
+    let uploadFails = false;
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      calls.push({ url, init });
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (url === 'https://oauth2.googleapis.com/token') return json({ access_token: 'access', expires_in: 3600 });
+      if (url.startsWith('https://www.googleapis.com/drive/v3/files?q=')) return json({ files: [] });
+      if (url === 'https://www.googleapis.com/drive/v3/files?fields=id') {
+        const name = JSON.parse(String(init?.body)).name as string;
+        return json({ id: name === 'CoolDesk Photos' ? 'root-folder' : 'job-folder' });
+      }
+      if (url.startsWith('https://www.googleapis.com/upload/drive/v3/files')) {
+        return uploadFails ? new Response('down', { status: 503 }) : json({ id: 'drive-file-1' });
+      }
+      if (url === 'https://www.googleapis.com/drive/v3/files/drive-file-1?alt=media') {
+        return new Response(Buffer.from('jpeg-bytes'), { status: 200 });
+      }
+      return realFetch(input, init);
+    });
     try {
-      fetchMock.mockResolvedValueOnce(new Response('{}', { status: 200 }));
       const clientPhotoId = `photo-${randomUUID()}`;
       const ok = await request(app.getHttpServer())
         .post(`/technician/my-jobs/${complaintJobId}/photos`)
@@ -456,14 +478,22 @@ describeIfDb('Technician app API (real database)', () => {
         .field('clientPhotoId', clientPhotoId)
         .attach('photo', Buffer.from('jpeg-bytes'), { filename: 'p.jpg', contentType: 'image/jpeg' });
       expect(ok.status).toBe(201);
-      const form = (fetchMock.mock.calls[0][1] as RequestInit).body as FormData;
-      expect(form.get('type')).toBe('private');
       const row = await pg.query<{ storage_key: string }>(`SELECT storage_key FROM job_photos WHERE client_photo_id = $1`, [clientPhotoId]);
-      expect(row.rows[0].storage_key).toBe(`cloudinary:${form.get('public_id')}`);
-      expect(row.rows[0].storage_key).toMatch(new RegExp(`^cloudinary:cooldesk/[0-9a-f-]+/${complaintJobId}/[0-9a-f-]+$`));
+      expect(row.rows[0].storage_key).toBe('gdrive:drive-file-1');
+
+      // One "CoolDesk Photos" folder, then a folder for the job tagged with its id; the photo goes inside it.
+      const folders = calls
+        .filter((c) => c.url === 'https://www.googleapis.com/drive/v3/files?fields=id')
+        .map((c) => JSON.parse(String(c.init?.body)));
+      expect(folders[0]).toMatchObject({ name: 'CoolDesk Photos', appProperties: { cooldeskRoot: 'photos' } });
+      expect(folders[1]).toMatchObject({ parents: ['root-folder'], appProperties: { cooldeskJobId: complaintJobId } });
+      expect(folders[1].name).toMatch(/^\d{4}-\d{2}-\d{2} .+ \(complaint\)$/);
+      const upload = calls.find((c) => c.url.startsWith('https://www.googleapis.com/upload/'));
+      expect(String((upload?.init?.body as Buffer).toString())).toContain('"parents":["job-folder"]');
+      expect((upload?.init?.headers as Record<string, string>).Authorization).toBe('Bearer access');
 
       // A failed upload stores nothing, so the phone sends the photo again later.
-      fetchMock.mockResolvedValueOnce(new Response('down', { status: 503 }));
+      uploadFails = true;
       const failedId = `photo-${randomUUID()}`;
       const failed = await request(app.getHttpServer())
         .post(`/technician/my-jobs/${complaintJobId}/photos`)
@@ -473,22 +503,35 @@ describeIfDb('Technician app API (real database)', () => {
       expect(failed.status).toBe(500);
       const none = await pg.query(`SELECT 1 FROM job_photos WHERE client_photo_id = $1`, [failedId]);
       expect(none.rowCount).toBe(0);
+      // The job folder was found once and reused, not created again.
+      expect(calls.filter((c) => c.url === 'https://www.googleapis.com/drive/v3/files?fields=id')).toHaveLength(2);
 
-      // The office sees the job's photos with short-lived links; Cloudinary photos get links, disk ones do not.
+      // The office gets an expiring link on this API for Drive photos; disk ones get no link.
       const staff = await request(app.getHttpServer()).post('/auth/login').send({ email: staffEmail, password });
       const listed = await request(app.getHttpServer())
         .get(`/office/jobs/${complaintJobId}/photos`)
         .set(...bearer(staff.body.accessToken));
       expect(listed.status).toBe(200);
-      const inCloud = listed.body.find((p: { id: string }) => p.id === ok.body.id);
-      expect(inCloud.technicianName).toBe('tech-a');
-      expect(inCloud.url).toContain('https://api.cloudinary.com/v1_1/demo/image/download?');
-      expect(inCloud.url).toContain('type=private');
-      expect(inCloud.thumbnailUrl).toContain('transformation=c_limit%2Cw_480');
+      const inDrive = listed.body.find((p: { id: string }) => p.id === ok.body.id);
+      expect(inDrive.technicianName).toBe('tech-a');
+      expect(inDrive.url).toMatch(new RegExp(`^https://api\\.example\\.com/photos/${ok.body.id}\\?exp=\\d+&sig=[0-9a-f]{64}$`));
+      expect(inDrive.thumbnailUrl).toBe(inDrive.url);
       expect(listed.body.some((p: { url: string | null }) => p.url === null)).toBe(true);
+
+      // The link shows the image without a login; a tampered one does not.
+      const path = new URL(inDrive.url).pathname + new URL(inDrive.url).search;
+      const image = await request(app.getHttpServer()).get(path);
+      expect(image.status).toBe(200);
+      expect(image.headers['content-type']).toBe('image/jpeg');
+      expect(Buffer.from(image.body).toString()).toBe('jpeg-bytes');
+      const tampered = await request(app.getHttpServer()).get(path.replace(/sig=[0-9a-f]{64}/, `sig=${'0'.repeat(64)}`));
+      expect(tampered.status).toBe(403);
     } finally {
       fetchMock.mockRestore();
-      delete process.env.CLOUDINARY_URL;
+      delete process.env.GOOGLE_DRIVE_CLIENT_ID;
+      delete process.env.GOOGLE_DRIVE_CLIENT_SECRET;
+      delete process.env.GOOGLE_DRIVE_REFRESH_TOKEN;
+      delete process.env.API_PUBLIC_URL;
     }
   });
 
