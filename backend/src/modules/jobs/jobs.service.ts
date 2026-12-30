@@ -1673,6 +1673,9 @@ export class JobsService {
 
       if (['completed', 'resolved', 'resolved_on_revisit'].includes(input.targetStatus)) {
         await this.assertMandatoryReviewLinkIfRequired(client, job.id, ctx.organizationId);
+        if (ctx.role === 'technician') {
+          await this.assertJobHasPhoto(client, job.id, ctx.organizationId);
+        }
 
         if (typeof input.paymentAmount !== 'number') {
           throw new BadRequestException('paymentAmount is required for completion/resolution');
@@ -2451,6 +2454,18 @@ export class JobsService {
 
     if (brand.rows.length === 0) {
       throw new BadRequestException('Installed brand is invalid or cross-organization');
+    }
+  }
+
+  // The business needs a photo of the work: a technician cannot finish a job without one.
+  // Office staff and owners closing a job for a technician are not held to this.
+  private async assertJobHasPhoto(client: PoolClient, jobId: string, organizationId: string): Promise<void> {
+    const photo = await client.query(
+      `SELECT 1 FROM job_photos WHERE job_id = $1 AND organization_id = $2 LIMIT 1`,
+      [jobId, organizationId],
+    );
+    if ((photo.rowCount ?? 0) === 0) {
+      throw new BadRequestException('Add at least one photo before finishing this job.');
     }
   }
 

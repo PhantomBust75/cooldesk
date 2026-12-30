@@ -143,6 +143,8 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    suspend fun hasPhoto(jobId: String): Boolean = repo.hasPhoto(jobId)
+
     fun dismissRejected() {
         container.appScope.launch { repo.dismissRejected() }
     }

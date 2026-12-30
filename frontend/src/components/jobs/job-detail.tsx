@@ -5,6 +5,7 @@ import { useSnackbar } from "notistack";
 import {
   fetchJobDetail,
   fetchJobRevisits,
+  fetchMyJobPhotos,
   fetchJobTimeline,
   ownerOverrideJobStatus,
   quickCompleteJob,
@@ -223,6 +224,13 @@ export function JobDetail({ jobId }: { jobId: string }) {
   });
 
   const isTechnician = role === "technician";
+
+  // A technician must add a photo before finishing; the Photos tab shares this list.
+  const myPhotosQuery = useQuery({
+    queryKey: ["job-photos", jobId],
+    queryFn: () => fetchMyJobPhotos(jobId),
+    enabled: isTechnician,
+  });
 
   const revisitsQuery = useQuery({
     queryKey: ["job-revisits", jobId],
@@ -1731,7 +1739,14 @@ export function JobDetail({ jobId }: { jobId: string }) {
                         disabled={transitionMutation.isPending}
                         onClick={() => {
                           if (detail.status === "in_process") {
-                            setCollectPaymentOpen(true);
+                            if (myPhotosQuery.isSuccess && myPhotosQuery.data.length === 0) {
+                              enqueueSnackbar("Add at least one photo before finishing this job.", {
+                                variant: "warning",
+                              });
+                              setActiveTab("photos");
+                            } else {
+                              setCollectPaymentOpen(true);
+                            }
                           } else {
                             transitionMutation.mutate(action.next);
                           }

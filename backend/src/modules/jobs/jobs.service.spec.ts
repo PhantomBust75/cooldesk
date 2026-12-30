@@ -1036,6 +1036,7 @@ describe('JobsService Phase 05 – atomic completion payment flow', () => {
           ]);
         }
         if (text.includes('FROM job_cancellation_requests')) return result([]);
+        if (text.includes('FROM job_photos')) return result([{ exists: 1 }]);
         return result([]);
       }),
     };
@@ -1060,6 +1061,45 @@ describe('JobsService Phase 05 – atomic completion payment flow', () => {
     ).rejects.toThrow('paymentAmount is required for completion/resolution');
   });
 
+  it('refuses a technician finishing a job that has no photo', async () => {
+    const queries: string[] = [];
+    const fakeClient = {
+      query: jest.fn(async (text: string) => {
+        queries.push(text);
+        if (text.includes('FROM jobs') && text.includes('FOR UPDATE')) {
+          return result([
+            {
+              id: 'job-1',
+              organization_id: 'org-1',
+              type: 'installation',
+              status: 'in_process',
+              source: 'direct',
+              dealer_id: null,
+              technician_id: 'tech-1',
+              version: 3,
+              is_deleted: false,
+            },
+          ]);
+        }
+        return result([]);
+      }),
+    };
+    const db = {
+      withTransaction: async <T>(work: (client: typeof fakeClient) => Promise<T>) => work(fakeClient),
+    };
+    const config = { getInt: jest.fn(async (_orgId: string, _key: string, fallback: number) => fallback) };
+    const service = new JobsService(db as never, config as never);
+
+    await expect(
+      service.updateStatus(
+        'job-1',
+        { targetStatus: 'completed', expectedVersion: 3, paymentAmount: 2000, paymentMethodId: 'method-1' },
+        techCtx,
+      ),
+    ).rejects.toThrow('Add at least one photo before finishing this job.');
+    expect(queries.some((q) => q.includes('UPDATE jobs'))).toBe(false);
+  });
+
   it('rejects duplicate payment creation on concurrent completion retry', async () => {
     const duplicateError = Object.assign(new Error('duplicate key'), { code: '23505' });
     const fakeClient = {
@@ -1080,6 +1120,7 @@ describe('JobsService Phase 05 – atomic completion payment flow', () => {
           ]);
         }
         if (text.includes('FROM job_cancellation_requests')) return result([]);
+        if (text.includes('FROM job_photos')) return result([{ exists: 1 }]);
         if (text.includes('FROM payment_methods')) return result([{ id: 'method-1' }]);
         if (text.includes('UPDATE jobs') && text.includes('RETURNING status, version')) {
           return result([{ status: 'completed', version: 4 }]);

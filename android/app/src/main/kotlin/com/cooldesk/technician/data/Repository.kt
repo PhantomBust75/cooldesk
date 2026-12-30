@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -137,6 +138,13 @@ class Repository(
     fun job(id: String): Flow<JobDetail?> = observe("job:$id")
     fun tap(id: String): Flow<TapRecord?> = observe("tap:$id")
     fun pendingPhotos(jobId: String): Flow<Int> = db.outbox().observePendingPhotos(jobId)
+
+    /** Whether the job has a photo, sent or still waiting to be sent. A job not saved on the phone counts
+     * as yes, so the server decides. */
+    suspend fun hasPhoto(jobId: String): Boolean {
+        val detail = read<JobDetail>("job:$jobId") ?: return true
+        return detail.photoCount > 0 || db.outbox().observePendingPhotos(jobId).first() > 0
+    }
 
     suspend fun currentConfig(): ConfigDto = read<ConfigDto>("config") ?: ConfigDto()
 

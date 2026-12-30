@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +51,7 @@ import com.composables.icons.lucide.History
 import com.composables.icons.lucide.House
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.User
+import kotlinx.coroutines.launch
 
 private const val TODAY = "today"
 private const val HISTORY = "history"
@@ -120,6 +122,20 @@ private fun Working(
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
     val showTabs = route == TODAY || route == HISTORY || route == ME
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    // The server refuses to finish a job that has no photo, so say so before the payment screen,
+    // and from Today open the job, where the photo buttons are.
+    fun finish(id: String, at: Long, onJobScreen: Boolean) {
+        scope.launch {
+            if (vm.hasPhoto(id)) {
+                nav.navigate("complete/$id/$at")
+            } else {
+                vm.say("Add at least one photo before finishing this job.")
+                if (!onJobScreen) nav.navigate("job/$id")
+            }
+        }
+    }
 
     LaunchedEffect(openJobId) {
         if (openJobId != null) {
@@ -141,7 +157,7 @@ private fun Working(
                         perms = perms,
                         contentPadding = padding,
                         onOpenJob = { nav.navigate("job/$it") },
-                        onFinish = { id, at -> nav.navigate("complete/$id/$at") },
+                        onFinish = { id, at -> finish(id, at, onJobScreen = false) },
                         onCannot = { id, fromArrived -> nav.navigate("cannot/$id/$fromArrived") },
                         onFixPermissions = { openAppSettings(context) },
                     )
@@ -155,7 +171,7 @@ private fun Working(
                     vm = vm,
                     jobId = id,
                     onBack = { nav.popBackStack() },
-                    onFinish = { at -> nav.navigate("complete/$id/$at") },
+                    onFinish = { at -> finish(id, at, onJobScreen = true) },
                     onCannot = { fromArrived -> nav.navigate("cannot/$id/$fromArrived") },
                 )
             }

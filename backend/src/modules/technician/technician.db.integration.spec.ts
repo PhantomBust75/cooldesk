@@ -55,6 +55,14 @@ describeIfDb('Technician app API (real database)', () => {
       .send({ clientActionId: `act-${randomUUID()}`, recordedAt: new Date().toISOString(), ...body });
   }
 
+  async function addPhoto(jobId: string, token = tokenA) {
+    return request(app.getHttpServer())
+      .post(`/technician/my-jobs/${jobId}/photos`)
+      .set(...bearer(token))
+      .field('clientPhotoId', `photo-${randomUUID()}`)
+      .attach('photo', Buffer.from('jpeg-bytes'), { filename: 'p.jpg', contentType: 'image/jpeg' });
+  }
+
   async function createUser(label: string, role: string): Promise<{ id: string; email: string }> {
     const email = `${label}-${suffix}@example.com`;
     const result = await pg.query<{ id: string }>(
@@ -338,6 +346,12 @@ describeIfDb('Technician app API (real database)', () => {
 
     const config = await request(app.getHttpServer()).get('/technician/config').set(...bearer(tokenA));
     const delayReasonId = config.body.delayReasons[0].id as string;
+
+    // A job cannot be finished without at least one photo of the work.
+    const noPhoto = await step(complaintJobId, { step: 'completed', delayReasonId, paymentAmount: 5000, paymentMethodId, paymentStatus: 'collected' });
+    expect(noPhoto.status).toBe(400);
+    expect(noPhoto.body.message).toBe('Add at least one photo before finishing this job.');
+    expect((await addPhoto(complaintJobId)).status).toBe(201);
 
     const done = await step(complaintJobId, { step: 'completed', delayReasonId, paymentAmount: 5000, paymentMethodId, paymentStatus: 'collected' });
     expect(done.status).toBe(201);
