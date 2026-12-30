@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { allowedSteps, haversineMeters, isLate, toRevisitReason } from './technician.logic';
+import { allowedSteps, haversineMeters, isLate, locationState, pairTrips, toRevisitReason } from './technician.logic';
 
 describe('haversineMeters', () => {
   it('is zero for the same point', () => {
@@ -67,5 +67,39 @@ describe('toRevisitReason', () => {
     expect(toRevisitReason('customer_unavailable')).toBe('customer_not_home');
     expect(toRevisitReason('revisit_needed')).toBe('further_diagnosis_required');
     expect(toRevisitReason('other')).toBe('custom');
+  });
+});
+
+describe('locationState', () => {
+  const now = new Date('2026-12-30T12:00:00Z');
+  const ago = (m: number) => new Date(now.getTime() - m * 60_000);
+
+  it('is current up to 10 minutes, stale after, and not reporting after 30 or with nothing', () => {
+    expect(locationState(ago(2), now)).toBe('current');
+    expect(locationState(ago(10), now)).toBe('current');
+    expect(locationState(ago(11), now)).toBe('stale');
+    expect(locationState(ago(30), now)).toBe('stale');
+    expect(locationState(ago(31), now)).toBe('not_reporting');
+    expect(locationState(null, now)).toBe('not_reporting');
+  });
+});
+
+describe('pairTrips', () => {
+  const at = (m: number) => new Date(Date.UTC(2026, 11, 30, 10, m));
+  const s = (technicianId: string, step: 'on_the_way' | 'arrived', m: number) => ({ technicianId, step, recordedAt: at(m) });
+
+  it('pairs each On the way with the next Arrived of the same technician', () => {
+    const out = s('a', 'on_the_way', 0);
+    const arrived = s('a', 'arrived', 20);
+    const again = s('a', 'on_the_way', 40);
+    expect(pairTrips([arrived, out, again])).toEqual([
+      { start: out, arrived },
+      { start: again, arrived: null },
+    ]);
+  });
+
+  it('ignores an Arrived with no On the way before it and keeps technicians apart', () => {
+    const out = s('a', 'on_the_way', 10);
+    expect(pairTrips([s('b', 'arrived', 5), out, s('b', 'arrived', 15)])).toEqual([{ start: out, arrived: null }]);
   });
 });

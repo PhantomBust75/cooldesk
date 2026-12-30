@@ -24,31 +24,50 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
  * Records where the technician is every couple of minutes while the work day is on, even with the screen off.
+ * From On the way until Arrived it also sends the position every few seconds to the office's live map.
  * Android requires a visible notification for this; it also tells the technician tracking is running.
  */
 class TrackingService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val container get() = (application as CoolDeskApp).container
     private val client by lazy { LocationServices.getFusedLocationProviderClient(this) }
+    private var watching: Job? = null
+
+    @Volatile private var onTheWay = false
+
+    @Volatile private var lastStoredAt = 0L
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             scope.launch {
-                result.locations.forEach {
-                    container.repository.addLocation(
-                        it.latitude,
-                        it.longitude,
-                        it.accuracy.toDouble().takeIf { a -> a >= 0 },
-                        it.time,
-                    )
+                val repository = container.repository
+                val live = onTheWay
+                result.lastLocation?.takeIf { live }?.let {
+                    repository.sendLiveLocation(it.latitude, it.longitude, it.accuracy.toDouble().takeIf { a -> a >= 0 }, it.time)
                 }
-                container.repository.syncNow(full = false)
+                // On the way, fixes come every few seconds; the history keeps its usual spacing.
+                val historyMs = repository.currentConfig().locationIntervalSeconds.coerceIn(30, 900) * 1000L
+                var stored = false
+                result.locations.forEach {
+                    if (!live || it.time - lastStoredAt >= historyMs) {
+                        repository.addLocation(
+                            it.latitude,
+                            it.longitude,
+                            it.accuracy.toDouble().takeIf { a -> a >= 0 },
+                            it.time,
+                        )
+                        lastStoredAt = it.time
+                        stored = true
+                    }
+                }
+                if (stored) repository.syncNow(full = false)
             }
         }
     }
@@ -69,13 +88,24 @@ class TrackingService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        scope.launch { startUpdates() }
+        if (watching == null) {
+            watching = scope.launch {
+                container.repository.onTheWay.collect {
+                    onTheWay = it
+                    startUpdates()
+                }
+            }
+        } else {
+            scope.launch { startUpdates() }
+        }
         return START_STICKY
     }
 
     @SuppressLint("MissingPermission")
     private suspend fun startUpdates() {
-        val seconds = container.repository.currentConfig().locationIntervalSeconds.coerceIn(30, 900)
+        val config = container.repository.currentConfig()
+        val seconds =
+            if (onTheWay) config.liveIntervalSeconds.coerceIn(3, 30) else config.locationIntervalSeconds.coerceIn(30, 900)
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, seconds * 1000L)
             .setMinUpdateIntervalMillis(seconds * 500L)
             .build()

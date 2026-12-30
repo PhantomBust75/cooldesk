@@ -135,6 +135,10 @@ class Repository(
     val rejected: Flow<List<OutboxEntity>> = db.outbox().observeRejected()
     val locationBacklog: Flow<Int> = db.locations().observeCount()
 
+    /** True from the On the way tap until Arrived: the phone then shares its position every few seconds. */
+    val onTheWay: Flow<Boolean> =
+        myJobs.map { it?.current?.nextSteps?.contains(StepRules.ARRIVED) == true }.distinctUntilChanged()
+
     fun job(id: String): Flow<JobDetail?> = observe("job:$id")
     fun tap(id: String): Flow<TapRecord?> = observe("tap:$id")
     fun pendingPhotos(jobId: String): Flow<Int> = db.outbox().observePendingPhotos(jobId)
@@ -211,6 +215,14 @@ class Repository(
     }
 
     // ---- location points collected while working
+
+    /** Sends one position straight to the office's live map. It is not kept or retried, since a late live
+     * position is no use; the history point every couple of minutes still goes through [addLocation]. */
+    suspend fun sendLiveLocation(latitude: Double, longitude: Double, accuracy: Double?, atMs: Long) {
+        session.rememberLocation(latitude, longitude, accuracy, atMs)
+        if (!session.signedIn.value) return
+        safeCall { api.liveLocation(LocationPointDto(latitude, longitude, accuracy, Instant.ofEpochMilli(atMs).toString())) }
+    }
 
     suspend fun addLocation(latitude: Double, longitude: Double, accuracy: Double?, atMs: Long) {
         db.locations().insert(LocationEntity(latitude = latitude, longitude = longitude, accuracy = accuracy, recordedAt = atMs))

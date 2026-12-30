@@ -62,6 +62,7 @@ data class ConfigDto(
     val arrivalDistanceMeters: Int = 300,
     val undoWindowSeconds: Int = 120,
     val locationIntervalSeconds: Int = 120,
+    val liveIntervalSeconds: Int = 5,
     val delayReasons: List<ReasonDto> = emptyList(),
     val cannotCompleteReasons: List<ReasonDto> = emptyList(),
 )
@@ -106,6 +107,9 @@ data class LocationsResponse(
     val accepted: Int = 0,
     val shiftOpen: Boolean = true,
 )
+
+@Serializable
+data class LiveLocationResponse(val accepted: Boolean = false, val shiftOpen: Boolean = true)
 
 // ---- jobs
 

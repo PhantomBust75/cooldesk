@@ -122,6 +122,48 @@ async function request<T>(
   return payload as T;
 }
 
+export type StreamEvent = { type: string; data: string };
+
+// Reads a server-sent event stream. EventSource cannot send the session token, so this uses fetch.
+// Resolves when the server ends the stream; rejects when the connection fails or is refused.
+async function stream(path: string, onEvent: (event: StreamEvent) => void, signal: AbortSignal): Promise<void> {
+  const session = readSessionFromStorage();
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    headers: {
+      Accept: "text/event-stream",
+      ...(session?.accessToken ? { Authorization: `Bearer ${session.accessToken}` } : {}),
+    },
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok || !response.body) {
+    if (response.status === 401) {
+      redirectToExpiredLogin();
+    }
+    throw new ApiError(`Request failed with status ${response.status}`, response.status, null);
+  }
+
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value;
+    let end = buffer.indexOf("\n\n");
+    while (end >= 0) {
+      let type = "message";
+      const data: string[] = [];
+      for (const line of buffer.slice(0, end).split("\n")) {
+        if (line.startsWith("event:")) type = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+      }
+      onEvent({ type, data: data.join("\n") });
+      buffer = buffer.slice(end + 2);
+      end = buffer.indexOf("\n\n");
+    }
+  }
+}
+
 function safelyParseJson(value: string): unknown {
   try {
     return JSON.parse(value) as unknown;
@@ -137,6 +179,7 @@ export const apiClient = {
     request<T>("POST", path, { ...options, body }),
   patch: <T>(path: string, body?: unknown, options?: Omit<RequestOptions, "body">) =>
     request<T>("PATCH", path, { ...options, body }),
+  stream,
   put: <T>(path: string, body?: unknown, options?: Omit<RequestOptions, "body">) =>
     request<T>("PUT", path, { ...options, body }),
   delete: <T>(path: string, options?: RequestOptions) =>

@@ -45,6 +45,9 @@ interface Api {
     @POST("technician/locations")
     suspend fun locations(@Body body: LocationsRequest): LocationsResponse
 
+    @POST("technician/locations/live")
+    suspend fun liveLocation(@Body body: LocationPointDto): LiveLocationResponse
+
     @GET("technician/my-jobs")
     suspend fun myJobs(): MyJobsDto
 

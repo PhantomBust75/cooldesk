@@ -74,3 +74,45 @@ export function toRevisitReason(code: CannotCompleteCode): RevisitReason {
 
 /** Steps that only record a fact and can be undone without touching money. */
 export const UNDOABLE_STEPS: StepName[] = ['on_the_way', 'arrived', 'work_started'];
+
+export type LocationState = 'current' | 'stale' | 'not_reporting';
+
+/**
+ * How the live map shows a technician on shift. A position older than 10 minutes is stale
+ * (LOC-04). No position this shift, or none for 30 minutes, means the phone has stopped
+ * reporting: location turned off or the app stopped (LOC-05).
+ */
+export function locationState(lastRecordedAt: Date | null, now: Date): LocationState {
+  if (!lastRecordedAt) return 'not_reporting';
+  const minutes = (now.getTime() - lastRecordedAt.getTime()) / 60_000;
+  if (minutes > 30) return 'not_reporting';
+  if (minutes > 10) return 'stale';
+  return 'current';
+}
+
+export type RouteStep = { technicianId: string; step: 'on_the_way' | 'arrived'; recordedAt: Date };
+export type Trip<T extends RouteStep> = { start: T; arrived: T | null };
+
+/**
+ * Pairs each On the way with the same technician's next Arrived (POR-08). A trip with no
+ * Arrived yet is still under way; a later On the way without an Arrived in between starts over.
+ */
+export function pairTrips<T extends RouteStep>(steps: T[]): Trip<T>[] {
+  const sorted = [...steps].sort((a, b) => a.recordedAt.getTime() - b.recordedAt.getTime());
+  const trips: Trip<T>[] = [];
+  const open = new Map<string, Trip<T>>();
+  for (const s of sorted) {
+    if (s.step === 'on_the_way') {
+      const trip: Trip<T> = { start: s, arrived: null };
+      open.set(s.technicianId, trip);
+      trips.push(trip);
+    } else {
+      const trip = open.get(s.technicianId);
+      if (trip) {
+        trip.arrived = s;
+        open.delete(s.technicianId);
+      }
+    }
+  }
+  return trips;
+}

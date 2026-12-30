@@ -15,9 +15,11 @@ import { isValidPhotoLink, signedPhotoUrl } from '../../shared/photo-links';
 import { JobsService } from '../jobs/jobs.service';
 import { RequestContext } from '../security/request-context';
 import { TenantConfigService } from '../settings/tenant-config.service';
+import { LiveLocationService } from './live-location.service';
 import {
   HISTORY_STATUSES,
   HistoryQueryDto,
+  LocationPointDto,
   RecordStepDto,
   RegisterDeviceDto,
   SubmitLocationsDto,
@@ -29,12 +31,16 @@ import {
   CannotCompleteCode,
   haversineMeters,
   isLate,
+  locationState,
+  pairTrips,
   StepName,
   toRevisitReason,
   UNDOABLE_STEPS,
 } from './technician.logic';
 
 const LOCATION_INTERVAL_SECONDS = 120;
+// While on the way to a job the app sends its position this often, for the office's live map.
+const LIVE_INTERVAL_SECONDS = 5;
 const MAX_SHIFT_HOURS = 16;
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -70,7 +76,11 @@ export class TechnicianService {
     private readonly appConfig: AppConfigService,
     private readonly jobs: JobsService,
     private readonly drive: GoogleDriveService,
+    private readonly live: LiveLocationService,
   ) {}
+
+  // Open shift per technician, so a position every few seconds does not ask the database every time.
+  private readonly openShifts = new Map<string, { startedAt: Date | null; until: number }>();
 
   // ---------------------------------------------------------------- config
 
@@ -96,6 +106,7 @@ export class TechnicianService {
       arrivalDistanceMeters: arrivalDistance,
       undoWindowSeconds: undoWindow,
       locationIntervalSeconds: LOCATION_INTERVAL_SECONDS,
+      liveIntervalSeconds: LIVE_INTERVAL_SECONDS,
       delayReasons: delay.rows,
       cannotCompleteReasons: cannot.rows,
     };
@@ -145,6 +156,7 @@ export class TechnicianService {
   }
 
   async startShift(ctx: RequestContext) {
+    this.openShifts.delete(ctx.userId);
     await this.autoEndShifts(ctx.organizationId, ctx.userId);
     await this.db.query(
       `INSERT INTO technician_shifts (organization_id, technician_id)
@@ -156,6 +168,8 @@ export class TechnicianService {
   }
 
   async endShift(ctx: RequestContext) {
+    this.live.forget(ctx.userId);
+    this.openShifts.delete(ctx.userId);
     await this.db.query(
       `UPDATE technician_shifts SET ended_at = NOW()
        WHERE technician_id = $1 AND ended_at IS NULL`,
@@ -279,6 +293,37 @@ export class TechnicianService {
       accepted: inserted.rowCount ?? 0,
       shiftOpen: (open.rowCount ?? 0) > 0,
     };
+  }
+
+  // A position sent every few seconds while on the way to a job: passed to the office's live map,
+  // not stored (LOC-02 still holds: nothing is taken outside a shift).
+  async recordLiveLocation(point: LocationPointDto, ctx: RequestContext) {
+    const shiftStartedAt = await this.openShiftStart(ctx);
+    const recordedAt = new Date(point.recordedAt);
+    if (!shiftStartedAt || recordedAt < shiftStartedAt) {
+      return { accepted: false, shiftOpen: shiftStartedAt !== null };
+    }
+    const accepted = this.live.record({
+      organizationId: ctx.organizationId,
+      technicianId: ctx.userId,
+      latitude: point.latitude,
+      longitude: point.longitude,
+      recordedAt,
+    });
+    return { accepted, shiftOpen: true };
+  }
+
+  private async openShiftStart(ctx: RequestContext): Promise<Date | null> {
+    const cached = this.openShifts.get(ctx.userId);
+    if (cached && cached.until > Date.now()) return cached.startedAt;
+    const result = await this.db.query<{ started_at: Date }>(
+      `SELECT started_at FROM technician_shifts
+       WHERE technician_id = $1 AND organization_id = $2 AND ended_at IS NULL LIMIT 1`,
+      [ctx.userId, ctx.organizationId],
+    );
+    const startedAt = result.rows[0]?.started_at ?? null;
+    this.openShifts.set(ctx.userId, { startedAt, until: Date.now() + 60_000 });
+    return startedAt;
   }
 
   // ------------------------------------------------------------------ jobs
@@ -849,6 +894,182 @@ export class TechnicianService {
         url,
       };
     });
+  }
+
+  // ------------------------------------------------------------------ live map (office)
+
+  // Every technician on shift, with their latest position of this shift and current job (POR-07).
+  async listLiveLocations(ctx: RequestContext) {
+    const result = await this.db.query<{
+      technician_id: string;
+      full_name: string;
+      shift_started_at: Date;
+      latitude: number | null;
+      longitude: number | null;
+      recorded_at: Date | null;
+      job_id: string | null;
+      job_type: string | null;
+      job_status: string | null;
+      customer_name: string | null;
+      address: string | null;
+    }>(
+      `
+      SELECT u.id AS technician_id, u.full_name, s.started_at AS shift_started_at,
+             ll.latitude, ll.longitude, ll.recorded_at,
+             cj.id AS job_id, cj.type AS job_type, cj.status::text AS job_status, cj.customer_name, cj.address
+      FROM technician_shifts s
+      INNER JOIN users u ON u.id = s.technician_id
+      LEFT JOIN technician_last_location ll ON ll.technician_id = s.technician_id AND ll.shift_id = s.id
+      LEFT JOIN LATERAL (
+        SELECT j.id, j.type, j.status, j.customer_name, j.address
+        FROM job_assignments ja
+        INNER JOIN jobs j ON j.id = ja.job_id AND j.organization_id = ja.organization_id
+        WHERE ja.technician_id = s.technician_id AND ja.organization_id = s.organization_id
+          AND ja.is_active = TRUE AND j.is_deleted = FALSE
+          AND j.status IN ('assigned', 'acknowledged', 'revisit_scheduled', 'in_transit', 'in_process')
+        ORDER BY (j.status IN ('in_transit', 'in_process')) DESC, ja.assigned_at ASC
+        LIMIT 1
+      ) cj ON TRUE
+      WHERE s.organization_id = $1 AND s.ended_at IS NULL
+        AND u.organization_id = $1 AND u.is_deleted = FALSE AND u.is_active = TRUE
+      ORDER BY u.full_name
+      `,
+      [ctx.organizationId],
+    );
+
+    const now = new Date();
+    return {
+      generatedAt: now,
+      technicians: result.rows.map((row) => {
+        // A live position from this shift, newer than the stored one, wins.
+        const live = this.live.latestFor(row.technician_id);
+        const useLive =
+          live !== undefined &&
+          live.recordedAt >= row.shift_started_at &&
+          (!row.recorded_at || live.recordedAt > row.recorded_at);
+        const location = useLive
+          ? {
+              latitude: live.latitude,
+              longitude: live.longitude,
+              recordedAt: live.recordedAt,
+            }
+          : row.latitude !== null && row.longitude !== null && row.recorded_at
+            ? {
+                latitude: row.latitude,
+                longitude: row.longitude,
+                recordedAt: row.recorded_at,
+              }
+            : null;
+        return {
+          technicianId: row.technician_id,
+          name: row.full_name,
+          shiftStartedAt: row.shift_started_at,
+          location,
+          state: locationState(location?.recordedAt ?? null, now),
+          currentJob: row.job_id
+            ? {
+                id: row.job_id,
+                type: row.job_type,
+                status: row.job_status,
+                customerName: row.customer_name,
+                address: row.address,
+              }
+            : null,
+        };
+      }),
+    };
+  }
+
+  // The technician's path on a job, from On the way to Arrived, with times (POR-08).
+  async getJobRoute(jobId: string, ctx: RequestContext) {
+    const job = await this.db.query<{
+      latitude: number | null;
+      longitude: number | null;
+    }>(
+      `SELECT latitude, longitude FROM jobs WHERE id = $1 AND organization_id = $2 AND is_deleted = FALSE`,
+      [jobId, ctx.organizationId],
+    );
+    if ((job.rowCount ?? 0) === 0) {
+      throw new NotFoundException("Job not found");
+    }
+    const pin = job.rows[0];
+
+    const steps = await this.db.query<{
+      technician_id: string;
+      technician_name: string;
+      step: "on_the_way" | "arrived";
+      recorded_at: Date;
+      latitude: number | null;
+      longitude: number | null;
+    }>(
+      `SELECT st.technician_id, u.full_name AS technician_name, st.step, st.recorded_at, st.latitude, st.longitude
+       FROM job_steps st
+       JOIN users u ON u.id = st.technician_id
+       WHERE st.job_id = $1 AND st.organization_id = $2 AND st.undone_at IS NULL
+         AND st.step IN ('on_the_way', 'arrived')`,
+      [jobId, ctx.organizationId],
+    );
+
+    const pairs = pairTrips(
+      steps.rows.map((row) => ({
+        ...row,
+        technicianId: row.technician_id,
+        recordedAt: row.recorded_at,
+      })),
+    );
+
+    const point = (row: {
+      latitude: number | null;
+      longitude: number | null;
+      recorded_at: Date;
+    }) =>
+      row.latitude !== null && row.longitude !== null
+        ? [
+            {
+              latitude: row.latitude,
+              longitude: row.longitude,
+              recordedAt: row.recorded_at,
+            },
+          ]
+        : [];
+
+    const trips = [];
+    for (const { start, arrived } of pairs) {
+      const tracked = await this.db.query<{
+        latitude: number;
+        longitude: number;
+        recorded_at: Date;
+      }>(
+        `SELECT latitude, longitude, recorded_at FROM technician_locations
+         WHERE organization_id = $1 AND technician_id = $2
+           AND recorded_at > $3 AND recorded_at < COALESCE($4::timestamptz, NOW())
+         ORDER BY recorded_at`,
+        [
+          ctx.organizationId,
+          start.technician_id,
+          start.recorded_at,
+          arrived?.recorded_at ?? null,
+        ],
+      );
+      trips.push({
+        technicianName: start.technician_name,
+        startedAt: start.recorded_at,
+        arrivedAt: arrived?.recorded_at ?? null,
+        points: [
+          ...point(start),
+          ...tracked.rows.flatMap(point),
+          ...(arrived ? point(arrived) : []),
+        ],
+      });
+    }
+
+    return {
+      pin:
+        pin.latitude !== null && pin.longitude !== null
+          ? { latitude: pin.latitude, longitude: pin.longitude }
+          : null,
+      trips,
+    };
   }
 
   // The image behind a signed link from listJobPhotos, for photos kept in Google Drive.

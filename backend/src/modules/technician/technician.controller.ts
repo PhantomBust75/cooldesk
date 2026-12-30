@@ -3,18 +3,21 @@ import {
   Controller,
   Get,
   Header,
+  MessageEvent,
   Param,
   ParseUUIDPipe,
   Post,
   Put,
   Query,
   Req,
+  Sse,
   StreamableFile,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { interval, map, merge, Observable } from 'rxjs';
 import { RequestContext } from '../security/request-context';
 import { Roles } from '../security/roles.decorator';
 import { RolesGuard } from '../security/roles.guard';
@@ -22,6 +25,7 @@ import { TenantGuard } from '../security/tenant.guard';
 import {
   AppVersionQueryDto,
   HistoryQueryDto,
+  LocationPointDto,
   PhotoLinkQueryDto,
   RecordStepDto,
   RegisterDeviceDto,
@@ -29,6 +33,7 @@ import {
   UndoStepDto,
   UploadPhotoDto,
 } from './technician.dto';
+import { LiveLocationService } from './live-location.service';
 import { TechnicianService, UploadedPhoto } from './technician.service';
 
 type UserRequest = {
@@ -39,7 +44,10 @@ type UserRequest = {
 // on the server (QR-04); the app is never trusted to say whose jobs it is asking for.
 @Controller()
 export class TechnicianController {
-  constructor(private readonly technicianService: TechnicianService) {}
+  constructor(
+    private readonly technicianService: TechnicianService,
+    private readonly live: LiveLocationService,
+  ) {}
 
   @Get('technician/config')
   @UseGuards(TenantGuard, RolesGuard)
@@ -74,6 +82,13 @@ export class TechnicianController {
   @Roles('technician')
   submitLocations(@Body() body: SubmitLocationsDto, @Req() req: UserRequest) {
     return this.technicianService.submitLocations(body, req.context);
+  }
+
+  @Post('technician/locations/live')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('technician')
+  liveLocation(@Body() body: LocationPointDto, @Req() req: UserRequest) {
+    return this.technicianService.recordLiveLocation(body, req.context);
   }
 
   @Get('technician/my-jobs')
@@ -145,6 +160,37 @@ export class TechnicianController {
   @Roles('owner', 'office_staff')
   listJobPhotos(@Param('id', new ParseUUIDPipe()) id: string, @Req() req: UserRequest) {
     return this.technicianService.listJobPhotos(id, req.context);
+  }
+
+  @Get('office/technicians/live')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('owner', 'office_staff')
+  listLiveLocations(@Req() req: UserRequest) {
+    return this.technicianService.listLiveLocations(req.context);
+  }
+
+  // Positions of technicians on the way to a job, pushed to the live map as they arrive. A ping every
+  // 20 seconds keeps the connection open through proxies that close quiet ones.
+  @Sse('office/technicians/live/stream')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('owner', 'office_staff')
+  liveStream(@Req() req: UserRequest): Observable<MessageEvent> {
+    return merge(
+      this.live.stream(req.context.organizationId).pipe(
+        map((p) => ({
+          type: 'position',
+          data: { technicianId: p.technicianId, latitude: p.latitude, longitude: p.longitude, recordedAt: p.recordedAt },
+        })),
+      ),
+      interval(20_000).pipe(map(() => ({ type: 'ping', data: {} }))),
+    );
+  }
+
+  @Get('office/jobs/:id/route')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('owner', 'office_staff')
+  getJobRoute(@Param('id', new ParseUUIDPipe()) id: string, @Req() req: UserRequest) {
+    return this.technicianService.getJobRoute(id, req.context);
   }
 
   // No login: the web app shows these in <img> tags, so the link's own signature is the permission.

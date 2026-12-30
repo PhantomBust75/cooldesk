@@ -23,6 +23,7 @@ import { getAllowedNextStatuses } from "@/lib/jobs-state-machine";
 import { canProgressInstallation } from "@/lib/job-status-groups";
 import { Modal } from "@/components/ui/modal";
 import { JobPhotos } from "@/components/jobs/job-photos";
+import { JobRoutePanel } from "@/components/jobs/job-route";
 import { StatusChip } from "@/components/ui/status-chip";
 import { fetchOfficeBrands, fetchPaymentMethods } from "@/lib/api/operations";
 import { fetchServiceItems } from "@/lib/api/service-items";
@@ -185,7 +186,7 @@ export function JobDetail({ jobId }: { jobId: string }) {
   );
 
   const [activeTab, setActiveTab] = useState<
-    "details" | "timeline" | "photos" | "payment" | "review"
+    "details" | "timeline" | "route" | "photos" | "payment" | "review"
   >("details");
   const [actionsOpen, setActionsOpen] = useState<boolean>(false);
   const [copiedAll, setCopiedAll] = useState<boolean>(false);
@@ -710,8 +711,8 @@ export function JobDetail({ jobId }: { jobId: string }) {
               marginBottom: "24px",
             }}
           >
-            {(["details", "timeline", "photos", "payment", "review"] as const)
-              .filter((tab) => !(isTechnician && tab === "review"))
+            {(["details", "timeline", "route", "photos", "payment", "review"] as const)
+              .filter((tab) => !(isTechnician && (tab === "review" || tab === "route")))
               .map((tab) => (
                 <button
                   key={tab}
@@ -1302,6 +1303,9 @@ export function JobDetail({ jobId }: { jobId: string }) {
                 );
               })()
             : null}
+
+          {/* Route tab: the technician's path to the job, for the office only (LOC-07) */}
+          {activeTab === "route" && !isTechnician ? <JobRoutePanel jobId={jobId} /> : null}
 
           {/* Photos tab */}
           {activeTab === "photos" ? (

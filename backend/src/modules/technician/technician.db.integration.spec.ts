@@ -381,6 +381,114 @@ describeIfDb('Technician app API (real database)', () => {
     expect(steps.rows.map((r: { step: string }) => r.step)).toEqual(['on_the_way', 'arrived', 'work_started', 'completed']);
   });
 
+  it('shows the office the route of a job from On the way to Arrived', async () => {
+    // A point tracked on the way (the walk above went On the way 130 min ago, Arrived 125 min ago).
+    await pg.query(
+      `INSERT INTO technician_locations (organization_id, technician_id, shift_id, latitude, longitude, recorded_at)
+       SELECT $1, $2, id, $3, $4, NOW() - INTERVAL '128 minutes' FROM technician_shifts
+       WHERE technician_id = $2 AND ended_at IS NULL`,
+      [orgId, techA.id, PIN.latitude - 0.005, PIN.longitude],
+    );
+
+    const asTechnician = await request(app.getHttpServer()).get(`/office/jobs/${complaintJobId}/route`).set(...bearer(tokenA));
+    expect(asTechnician.status).toBe(403);
+
+    const staff = await request(app.getHttpServer()).post('/auth/login').send({ email: staffEmail, password });
+    const route = await request(app.getHttpServer())
+      .get(`/office/jobs/${complaintJobId}/route`)
+      .set(...bearer(staff.body.accessToken));
+    expect(route.status).toBe(200);
+    expect(route.body.pin).toEqual(PIN);
+    expect(route.body.trips).toHaveLength(1);
+    expect(route.body.trips[0]).toMatchObject({ technicianName: 'tech-a', arrivedAt: expect.any(String) });
+    expect(route.body.trips[0].points.map((p: { latitude: number }) => p.latitude)).toEqual([
+      PIN.latitude,
+      PIN.latitude - 0.005,
+      PIN.latitude,
+    ]);
+
+    const unknownJob = await request(app.getHttpServer())
+      .get(`/office/jobs/${randomUUID()}/route`)
+      .set(...bearer(staff.body.accessToken));
+    expect(unknownJob.status).toBe(404);
+  });
+
+  it('shows the office who is on shift, where they are and what they are working on', async () => {
+    expect((await request(app.getHttpServer()).get('/office/technicians/live').set(...bearer(tokenA))).status).toBe(403);
+
+    const staff = await request(app.getHttpServer()).post('/auth/login').send({ email: staffEmail, password });
+    const live = await request(app.getHttpServer()).get('/office/technicians/live').set(...bearer(staff.body.accessToken));
+    expect(live.status).toBe(200);
+    const a = live.body.technicians.find((t: { technicianId: string }) => t.technicianId === techA.id);
+    expect(a).toMatchObject({
+      name: 'tech-a',
+      state: 'current',
+      location: { latitude: PIN.latitude, longitude: PIN.longitude },
+      currentJob: { id: installJobId, status: 'assigned' },
+    });
+    expect(live.body.technicians.find((t: { technicianId: string }) => t.technicianId === techB.id)).toBeUndefined();
+  });
+
+  it('pushes live positions to the office map without storing them', async () => {
+    const config = await request(app.getHttpServer()).get('/technician/config').set(...bearer(tokenA));
+    expect(config.body.liveIntervalSeconds).toBe(5);
+
+    const staff = await request(app.getHttpServer()).post('/auth/login').send({ email: staffEmail, password });
+    const staffToken = staff.body.accessToken as string;
+    expect((await request(app.getHttpServer()).get('/office/technicians/live/stream').set(...bearer(tokenA))).status).toBe(403);
+
+    // Listen to the stream until the first position arrives.
+    let opened: () => void = () => undefined;
+    const isOpen = new Promise<void>((resolve) => (opened = resolve));
+    const firstPosition = new Promise<string>((resolve, reject) => {
+      request(app.getHttpServer())
+        .get('/office/technicians/live/stream')
+        .set(...bearer(staffToken))
+        .buffer(false)
+        .parse((res, done) => {
+          let text = '';
+          opened();
+          res.on('data', (chunk: Buffer) => {
+            text += chunk.toString();
+            if (text.includes('event: position')) {
+              resolve(text);
+              (res as unknown as { destroy: () => void }).destroy();
+            }
+          });
+          res.on('error', () => done(null, text));
+          res.on('end', () => done(null, text));
+        })
+        .end(() => undefined);
+      setTimeout(() => reject(new Error('no position on the stream')), 5_000);
+    });
+    await isOpen;
+
+    const stored = await pg.query(`SELECT count(*)::int AS n FROM technician_locations WHERE technician_id = $1`, [techA.id]);
+    const livePoint = { latitude: PIN.latitude + 0.02, longitude: PIN.longitude, recordedAt: new Date().toISOString() };
+    const sent = await request(app.getHttpServer()).post('/technician/locations/live').set(...bearer(tokenA)).send(livePoint);
+    expect(sent.status).toBe(201);
+    expect(sent.body).toEqual({ accepted: true, shiftOpen: true });
+
+    const event = await firstPosition;
+    expect(event).toContain(techA.id);
+    expect(event).toContain(String(livePoint.latitude));
+
+    // The snapshot shows the live position; the stored history is untouched.
+    const live = await request(app.getHttpServer()).get('/office/technicians/live').set(...bearer(staffToken));
+    const a = live.body.technicians.find((t: { technicianId: string }) => t.technicianId === techA.id);
+    expect(a.location.latitude).toBe(livePoint.latitude);
+    const after = await pg.query(`SELECT count(*)::int AS n FROM technician_locations WHERE technician_id = $1`, [techA.id]);
+    expect(after.rows[0].n).toBe(stored.rows[0].n);
+
+    // Nothing is taken from a technician who is not on shift (LOC-02).
+    const offShift = await login(techB.email);
+    const refused = await request(app.getHttpServer())
+      .post('/technician/locations/live')
+      .set(...bearer(offShift.body.accessToken))
+      .send(livePoint);
+    expect(refused.body).toEqual({ accepted: false, shiftOpen: false });
+  });
+
   it('filters, searches and pages job history like the web', async () => {
     const get = (query: string) =>
       request(app.getHttpServer()).get(`/technician/my-jobs/history?${query}`).set(...bearer(tokenA));

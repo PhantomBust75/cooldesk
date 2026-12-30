@@ -34,6 +34,7 @@ import { ServiceItemsController } from './service-items/service-items.controller
 import { ServiceItemsService } from './service-items/service-items.service';
 import { TechnicianController } from './technician/technician.controller';
 import { TechnicianService } from './technician/technician.service';
+import { LiveLocationService } from './technician/live-location.service';
 import { PushService } from './technician/push.service';
 import { WebPushService } from './notifications/web-push.service';
 import { GoogleDriveService } from '../shared/google-drive.service';
@@ -78,6 +79,7 @@ import { GoogleDriveService } from '../shared/google-drive.service';
     TenantConfigService,
     ServiceItemsService,
     TechnicianService,
+    LiveLocationService,
     PushService,
     WebPushService,
     GoogleDriveService,

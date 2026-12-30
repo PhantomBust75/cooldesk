@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node -e \"require('fs').copyFileSync('node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', 'public/maplibre-gl-worker.mjs')\"",
     "dev": "NODE_OPTIONS=--max-old-space-size=512 next dev --webpack",
+    "prebuild": "node -e \"require('fs').copyFileSync('node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', 'public/maplibre-gl-worker.mjs')\"",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -15,6 +17,7 @@
     "@tanstack/react-query": "^5.100.9",
     "firebase": "12.17.1",
     "lucide-react": "^1.16.0",
+    "maplibre-gl": "^6.23.1",
     "next": "16.2.6",
     "notistack": "^3.0.2",
     "react": "19.2.6",
