@@ -14,6 +14,7 @@ import {
   BatchScheduleDto,
   CustomerLookupQueryDto,
   CreateJobDto,
+  CreateOfficeJobDto,
   CreateOfficeTechnicianDto,
   CreateOfficeStaffDto,
   UpdateOfficeTechnicianDto,
@@ -33,6 +34,7 @@ import {
   UndoJobActionDto,
   UpdateJobStatusDto,
 } from './jobs.dto';
+import { applyPlan } from './job-plan.service';
 
 type LinkResolution = {
   vcid: string;
@@ -110,7 +112,7 @@ export class JobsService {
     private readonly configService: TenantConfigService,
   ) {}
 
-  async createByUser(input: CreateJobDto, ctx: RequestContext): Promise<{ id: string; status: string; version: number }> {
+  async createByUser(input: CreateOfficeJobDto, ctx: RequestContext): Promise<{ id: string; status: string; version: number }> {
     return this.db.withTransaction(async (client) => {
       await this.validateCreationInput(client, input, ctx.organizationId);
 
@@ -179,6 +181,14 @@ export class JobsService {
       const { id, version } = jobInsert.rows[0];
 
       await this.insertUnits(client, input.units ?? [], id, ctx.organizationId);
+
+      if (input.latitude !== undefined || input.longitude !== undefined || (input.taskTypeIds?.length ?? 0) > 0) {
+        await applyPlan(client, ctx.organizationId, id, {
+          latitude: input.latitude ?? null,
+          longitude: input.longitude ?? null,
+          taskTypeIds: input.taskTypeIds ?? [],
+        });
+      }
       await this.insertLinkageTimelineByUser(client, id, ctx, linkResolution);
 
       let finalStatus: string = status;

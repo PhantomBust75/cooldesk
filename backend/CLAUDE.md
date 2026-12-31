@@ -124,6 +124,8 @@ Loaded via `ConfigModule` — `.env.local` overrides `.env`:
 | `GOOGLE_DRIVE_FOLDER_NAME` | No | Name of the top Drive folder (default `CoolDesk Photos`) |
 | `API_PUBLIC_URL` | No | Public origin of this API, used in the signed `/photos/:id` links the web app opens (they never expire). Falls back to Render's `RENDER_EXTERNAL_URL`, then `http://localhost:$PORT` |
 | `PHOTO_STORAGE_DIR` | No | Where technician job photos are written when Google Drive is not set up (default `./uploads`) |
+| `GOOGLE_MAPS_API_KEY` | No | Server-side Google Maps key restricted to the Geocoding and Routes APIs. Without it, address search is hidden and travel times are estimated |
+| `GOOGLE_MAPS_REGION` | No | Two-letter region that address search prefers, e.g. `pk` |
 | `FCM_SERVICE_ACCOUNT_JSON` / `FCM_SERVICE_ACCOUNT_FILE` | No | Firebase service-account key (inline JSON, or a path to the file). Technician push notifications are off when neither is set |
 | `WEB_APP_URL` | No | Web app origin (https, or http on localhost) that browser notifications open when clicked. Browser push also needs the Firebase key above |
 

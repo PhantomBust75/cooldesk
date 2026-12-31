@@ -5,6 +5,7 @@ import LogNewJobPage from "./page";
 import * as authContext from "@/contexts/auth-context";
 import * as operationsApi from "@/lib/api/operations";
 import * as officeApi from "@/lib/api/office";
+import * as jobPlanApi from "@/lib/api/job-plan";
 
 Object.defineProperty(window, "matchMedia", {
   writable: true,
@@ -23,6 +24,8 @@ Object.defineProperty(window, "matchMedia", {
 vi.mock("@/contexts/auth-context");
 vi.mock("@/lib/api/operations");
 vi.mock("@/lib/api/office");
+vi.mock("@/lib/api/job-plan");
+vi.mock("@/components/map/base-map", () => ({ BaseMap: () => <div data-testid="map" /> }));
 vi.mock("next/link", () => ({
   default: ({ children, href }: { children: React.ReactNode; href: string }) => (
     <a href={href}>{children}</a>
@@ -79,6 +82,10 @@ describe("LogNewJobPage - Success Screen", () => {
     vi.mocked(officeApi.fetchOfficeTechnicians).mockResolvedValue([
       { id: "tech-1", name: "Tech One", activeAssignments: 2 },
     ]);
+    vi.mocked(jobPlanApi.fetchTaskTypes).mockResolvedValue([
+      { id: "t1", name: "AC installation", standardMinutes: 120, isActive: true },
+    ]);
+    vi.mocked(jobPlanApi.fetchAddressSearchStatus).mockResolvedValue({ available: false, reason: "no_key" });
   });
 
   function renderPage() {
@@ -130,6 +137,88 @@ describe("LogNewJobPage - Success Screen", () => {
     // Wait for mutation to resolve and success screen to appear
     await waitFor(() => expect(screen.getByText("Job created")).toBeInTheDocument());
   }
+
+  it("sends the picked tasks with the new job", async () => {
+    vi.mocked(operationsApi.createQuickJob).mockResolvedValue({ id: "job-1", status: "new", version: 1 });
+    renderPage();
+
+    await waitFor(() => expect(screen.getByText("Job type & source")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /next/i }));
+
+    await waitFor(() => expect(screen.getByText("Customer identity")).toBeInTheDocument());
+    fireEvent.change(screen.getByPlaceholderText("+966 50 000 0000"), { target: { value: "12345678" } });
+    const [, nameInput, addressInput] = screen.getAllByRole("textbox");
+    fireEvent.change(nameInput, { target: { value: "Test Customer" } });
+    fireEvent.change(addressInput, { target: { value: "123 Test Street" } });
+    fireEvent.click(screen.getByRole("button", { name: /next/i }));
+
+    await waitFor(() => expect(screen.getByText("Job details")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Test Brand")).toBeInTheDocument());
+    fireEvent.change(screen.getByDisplayValue("Select brand…"), { target: { value: "brand-1" } });
+    fireEvent.change(screen.getByPlaceholderText("Model"), { target: { value: "AC-1000" } });
+    fireEvent.change(screen.getByDisplayValue("Unit type"), { target: { value: "Split" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Add AC installation" }));
+    fireEvent.click(screen.getByRole("button", { name: /next/i }));
+
+    await waitFor(() => expect(screen.getByText("Review & submit")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /create job/i }));
+
+    await waitFor(() => expect(operationsApi.createQuickJob).toHaveBeenCalled());
+    const payload = vi.mocked(operationsApi.createQuickJob).mock.calls[0][0];
+    expect(payload).toEqual(expect.objectContaining({ taskTypeIds: ["t1"] }));
+    expect(payload.latitude).toBeUndefined();
+  });
+
+  it("does not claim there are no tasks when the catalog failed to load", async () => {
+    vi.mocked(jobPlanApi.fetchTaskTypes).mockRejectedValue(new Error("down"));
+    renderPage();
+    await waitFor(() => expect(screen.getByText("Job type & source")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /next/i }));
+    await waitFor(() => expect(screen.getByText("Customer identity")).toBeInTheDocument());
+    fireEvent.change(screen.getByPlaceholderText("+966 50 000 0000"), { target: { value: "12345678" } });
+    const [, nameInput, addressInput] = screen.getAllByRole("textbox");
+    fireEvent.change(nameInput, { target: { value: "Test Customer" } });
+    fireEvent.change(addressInput, { target: { value: "123 Test Street" } });
+    fireEvent.click(screen.getByRole("button", { name: /next/i }));
+    await waitFor(() => expect(screen.getByText("Job details")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Unable to load the task list.")).toBeInTheDocument());
+    expect(screen.queryByText(/No tasks yet/)).toBeNull();
+  });
+
+  it("starts the next job without the last job's tasks", async () => {
+    vi.mocked(operationsApi.createQuickJob).mockResolvedValue({ id: "job-1", status: "new", version: 1 });
+    renderPage();
+
+    async function walkToSubmit(withTask: boolean) {
+      await waitFor(() => expect(screen.getByText("Job type & source")).toBeInTheDocument());
+      fireEvent.click(screen.getByRole("button", { name: /next/i }));
+      await waitFor(() => expect(screen.getByText("Customer identity")).toBeInTheDocument());
+      fireEvent.change(screen.getByPlaceholderText("+966 50 000 0000"), { target: { value: "12345678" } });
+      const [, nameInput, addressInput] = screen.getAllByRole("textbox");
+      fireEvent.change(nameInput, { target: { value: "Test Customer" } });
+      fireEvent.change(addressInput, { target: { value: "123 Test Street" } });
+      fireEvent.click(screen.getByRole("button", { name: /next/i }));
+      await waitFor(() => expect(screen.getByText("Job details")).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByText("Test Brand")).toBeInTheDocument());
+      fireEvent.change(screen.getByDisplayValue("Select brand…"), { target: { value: "brand-1" } });
+      fireEvent.change(screen.getByPlaceholderText("Model"), { target: { value: "AC-1000" } });
+      fireEvent.change(screen.getByDisplayValue("Unit type"), { target: { value: "Split" } });
+      if (withTask) fireEvent.click(await screen.findByRole("button", { name: "Add AC installation" }));
+      fireEvent.click(screen.getByRole("button", { name: /next/i }));
+      await waitFor(() => expect(screen.getByText("Review & submit")).toBeInTheDocument());
+      fireEvent.click(screen.getByRole("button", { name: /create job/i }));
+      await waitFor(() => expect(screen.getByText("Job created")).toBeInTheDocument());
+    }
+
+    await walkToSubmit(true);
+    fireEvent.click(screen.getByRole("button", { name: /log another job/i }));
+    await walkToSubmit(false);
+
+    expect(vi.mocked(operationsApi.createQuickJob)).toHaveBeenCalledTimes(2);
+    const second = vi.mocked(operationsApi.createQuickJob).mock.calls[1][0];
+    expect(second.taskTypeIds).toBeUndefined();
+    expect(second.latitude).toBeUndefined();
+  });
 
   it("should show a success screen with 'Job created' heading after form submission", async () => {
     await fillAndSubmitWizard("abc123def456ghi789");

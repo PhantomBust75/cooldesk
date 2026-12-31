@@ -19,6 +19,7 @@ import {
   AssignTechnicianDto,
   BatchScheduleDto,
   CreateJobDto,
+  CreateOfficeJobDto,
   CreateOfficeTechnicianDto,
   CreateOfficeStaffDto,
   UpdateOfficeTechnicianDto,
@@ -62,7 +63,7 @@ export class JobsController {
   @Post('jobs')
   @UseGuards(TenantGuard, RolesGuard)
   @Roles('owner', 'office_staff')
-  createJobByUser(@Body() body: CreateJobDto, @Req() req: UserRequest) {
+  createJobByUser(@Body() body: CreateOfficeJobDto, @Req() req: UserRequest) {
     return this.jobsService.createByUser(body, req.context);
   }
 

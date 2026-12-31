@@ -23,6 +23,7 @@ import { getAllowedNextStatuses } from "@/lib/jobs-state-machine";
 import { canProgressInstallation } from "@/lib/job-status-groups";
 import { Modal } from "@/components/ui/modal";
 import { JobPhotos } from "@/components/jobs/job-photos";
+import { JobPlanPanel } from "@/components/jobs/JobPlanPanel";
 import { JobRoutePanel } from "@/components/jobs/job-route";
 import { StatusChip } from "@/components/ui/status-chip";
 import { fetchOfficeBrands, fetchPaymentMethods } from "@/lib/api/operations";
@@ -186,7 +187,7 @@ export function JobDetail({ jobId }: { jobId: string }) {
   );
 
   const [activeTab, setActiveTab] = useState<
-    "details" | "timeline" | "route" | "photos" | "payment" | "review"
+    "details" | "plan" | "timeline" | "route" | "photos" | "payment" | "review"
   >("details");
   const [actionsOpen, setActionsOpen] = useState<boolean>(false);
   const [copiedAll, setCopiedAll] = useState<boolean>(false);
@@ -711,8 +712,8 @@ export function JobDetail({ jobId }: { jobId: string }) {
               marginBottom: "24px",
             }}
           >
-            {(["details", "timeline", "route", "photos", "payment", "review"] as const)
-              .filter((tab) => !(isTechnician && (tab === "review" || tab === "route")))
+            {(["details", "plan", "timeline", "route", "photos", "payment", "review"] as const)
+              .filter((tab) => !(isTechnician && (tab === "review" || tab === "route" || tab === "plan")))
               .map((tab) => (
                 <button
                   key={tab}
@@ -731,10 +732,10 @@ export function JobDetail({ jobId }: { jobId: string }) {
                     fontWeight: activeTab === tab ? 500 : 400,
                     color: activeTab === tab ? "#171717" : "#737373",
                     cursor: "pointer",
-                    textTransform: "capitalize",
+                    textTransform: tab === "plan" ? "none" : "capitalize",
                   }}
                 >
-                  {tab}
+                  {tab === "plan" ? "Tasks and pin" : tab}
                 </button>
               ))}
           </div>
@@ -1303,6 +1304,11 @@ export function JobDetail({ jobId }: { jobId: string }) {
                 );
               })()
             : null}
+
+          {/* Tasks and pin tab: what the job needs and where it is (POR-01, TSK-02) */}
+          {activeTab === "plan" && !isTechnician ? (
+            <JobPlanPanel jobId={jobId} canEdit={(isOwner || isOfficeStaff) && !TERMINAL_OR_CLOSED.has(detail.status)} />
+          ) : null}
 
           {/* Route tab: the technician's path to the job, for the office only (LOC-07) */}
           {activeTab === "route" && !isTechnician ? <JobRoutePanel jobId={jobId} /> : null}

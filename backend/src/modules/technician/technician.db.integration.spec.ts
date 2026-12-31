@@ -709,4 +709,200 @@ describeIfDb('Technician app API (real database)', () => {
     expect(res.status).toBe(201);
     expect(res.body).toHaveProperty('purgedLocations');
   });
+
+  // ------------------------------------------------------------- working hours
+
+  it('lets the office enter working hours and days off, one at a time or as a CSV', async () => {
+    const path = `/office/technicians/${techB.id}/work-hours`;
+    expect((await request(app.getHttpServer()).get(path).set(...bearer(tokenA))).status).toBe(403);
+
+    const staff = await request(app.getHttpServer()).post('/auth/login').send({ email: staffEmail, password });
+    const office = bearer(staff.body.accessToken);
+    expect((await request(app.getHttpServer()).get(path).set(...office)).body).toEqual({ days: [] });
+
+    const week = [
+      { weekday: 1, isDayOff: false, startTime: '09:00', endTime: '18:00' },
+      { weekday: 5, isDayOff: true, startTime: null, endTime: null },
+    ];
+    const saved = await request(app.getHttpServer()).put(path).set(...office).send({ days: week });
+    expect(saved.status).toBe(200);
+    expect(saved.body.days).toEqual(week);
+
+    const backwards = await request(app.getHttpServer())
+      .put(path)
+      .set(...office)
+      .send({ days: [{ weekday: 2, isDayOff: false, startTime: '18:00', endTime: '09:00' }] });
+    expect(backwards.status).toBe(400);
+    expect(backwards.body.message).toBe('Tuesday: the end time must be after the start time.');
+    expect((await request(app.getHttpServer()).put(`/office/technicians/${randomUUID()}/work-hours`).set(...office).send({ days: [] })).status).toBe(404);
+
+    // One bad line and nothing is saved; the reply lists the line.
+    const bad = await request(app.getHttpServer())
+      .post('/office/technicians/work-hours/import')
+      .set(...office)
+      .send({ csv: `email,weekday,start,end,day_off\n${techB.email},Mon,10:00,19:00,no\nnobody@example.com,Tue,09:00,18:00,no\n` });
+    expect(bad.status).toBe(400);
+    expect(bad.body.errors).toEqual([{ line: 3, message: 'No technician has the email nobody@example.com.' }]);
+    expect((await request(app.getHttpServer()).get(path).set(...office)).body.days[0].startTime).toBe('09:00');
+
+    // A good file changes only the days it lists.
+    const good = await request(app.getHttpServer())
+      .post('/office/technicians/work-hours/import')
+      .set(...office)
+      .send({ csv: `email,weekday,start,end,day_off\n${techB.email.toUpperCase()},Mon,10:00,19:00,no\n${techB.email},Sun,,,yes\n` });
+    expect(good.status).toBe(201);
+    expect(good.body).toEqual({ technicians: 1, days: 2 });
+    expect((await request(app.getHttpServer()).get(path).set(...office)).body.days).toEqual([
+      { weekday: 0, isDayOff: true, startTime: null, endTime: null },
+      { weekday: 1, isDayOff: false, startTime: '10:00', endTime: '19:00' },
+      { weekday: 5, isDayOff: true, startTime: null, endTime: null },
+    ]);
+    await pg.query(`DELETE FROM technician_work_hours WHERE technician_id = $1`, [techB.id]);
+  });
+
+  // ------------------------------------------------- routing part 2: tasks and pin
+
+  let officeToken = '';
+  let taskA = '';
+  let taskB = '';
+  async function officeAuth(): Promise<[string, string]> {
+    if (!officeToken) {
+      officeToken = (await request(app.getHttpServer()).post('/auth/login').send({ email: staffEmail, password })).body.accessToken;
+    }
+    return bearer(officeToken);
+  }
+  async function putPlan(jobId: string, body: Record<string, unknown>) {
+    return request(app.getHttpServer()).put(`/office/jobs/${jobId}/plan`).set(...(await officeAuth())).send(body);
+  }
+
+  it('keeps a task catalog the office can add to, edit and retire', async () => {
+    expect((await request(app.getHttpServer()).get('/office/task-types').set(...bearer(tokenA))).status).toBe(403);
+    const office = await officeAuth();
+
+    const created = await request(app.getHttpServer()).post('/office/task-types').set(...office).send({ name: '  AC installation ', standardMinutes: 120 });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ name: 'AC installation', standardMinutes: 120, isActive: true });
+
+    const dup = await request(app.getHttpServer()).post('/office/task-types').set(...office).send({ name: 'ac INSTALLATION', standardMinutes: 60 });
+    expect(dup.status).toBe(409);
+    expect(dup.body.message).toBe('A task called "ac INSTALLATION" already exists.');
+
+    const edited = await request(app.getHttpServer()).patch(`/office/task-types/${created.body.id}`).set(...office).send({ standardMinutes: 150 });
+    expect(edited.status).toBe(200);
+    expect(edited.body.standardMinutes).toBe(150);
+
+    await request(app.getHttpServer()).post('/office/task-types').set(...office).send({ name: 'Gas refill', standardMinutes: 45 });
+    const retired = await request(app.getHttpServer()).patch(`/office/task-types/${created.body.id}`).set(...office).send({ isActive: false });
+    expect(retired.body.isActive).toBe(false);
+
+    const list = await request(app.getHttpServer()).get('/office/task-types').set(...office);
+    const names = (list.body as { name: string }[]).map((t) => t.name);
+    expect(names.indexOf('AC installation')).toBeGreaterThan(names.indexOf('Gas refill'));
+  });
+
+  it('sets tasks and a pin on an open job, counting a task picked twice', async () => {
+    const office = await officeAuth();
+    taskA = (await request(app.getHttpServer()).post('/office/task-types').set(...office).send({ name: 'Split AC install', standardMinutes: 120 })).body.id;
+    taskB = (await request(app.getHttpServer()).post('/office/task-types').set(...office).send({ name: 'Gas top-up', standardMinutes: 45 })).body.id;
+    const jobId = await createJob('installation', techA.id, 30);
+
+    const saved = await putPlan(jobId, { latitude: 24.8138, longitude: 67.03, taskTypeIds: [taskA, taskA, taskB] });
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({ latitude: 24.8138, longitude: 67.03, expectedMinutes: 285 });
+    expect(saved.body.tasks).toHaveLength(3);
+    expect((await request(app.getHttpServer()).get(`/office/jobs/${jobId}/plan`).set(...office)).body).toEqual(saved.body);
+  });
+
+  it('keeps the minutes a job had when its tasks were set (TSK-04)', async () => {
+    const jobId = await createJob('installation', techA.id, 30);
+    expect((await putPlan(jobId, { latitude: null, longitude: null, taskTypeIds: [taskA] })).body.expectedMinutes).toBe(120);
+    await request(app.getHttpServer()).patch(`/office/task-types/${taskA}`).set(...(await officeAuth())).send({ standardMinutes: 200 });
+
+    const saved = await putPlan(jobId, { latitude: null, longitude: null, taskTypeIds: [taskA, taskB] });
+    expect(saved.body.expectedMinutes).toBe(165);
+    expect((saved.body.tasks as { taskTypeId: string; standardMinutes: number }[]).find((t) => t.taskTypeId === taskA)?.standardMinutes).toBe(120);
+  });
+
+  it('keeps a retired task on a job but refuses to add it again', async () => {
+    const keep = await createJob('complaint', techA.id, 30);
+    expect((await putPlan(keep, { latitude: null, longitude: null, taskTypeIds: [taskB] })).status).toBe(200);
+    await request(app.getHttpServer()).patch(`/office/task-types/${taskB}`).set(...(await officeAuth())).send({ isActive: false });
+
+    const again = await putPlan(keep, { latitude: null, longitude: null, taskTypeIds: [taskB] });
+    expect(again.status).toBe(200);
+    expect(again.body.tasks).toHaveLength(1);
+
+    const other = await createJob('complaint', techA.id, 30);
+    const refused = await putPlan(other, { latitude: null, longitude: null, taskTypeIds: [taskB] });
+    expect(refused.status).toBe(400);
+    expect(refused.body.message).toBe('"Gas top-up" is retired, so it cannot be added to jobs.');
+  });
+
+  it('counts Google calls and stops at the cap', async () => {
+    const { GoogleUsageService } = await import('../../shared/google-usage.service');
+    const usage = app.get(GoogleUsageService);
+    try {
+      expect(await usage.reserve('geocode', 1, 2)).toBe(true);
+      expect(await usage.reserve('geocode', 1, 2)).toBe(true);
+      expect(await usage.reserve('geocode', 1, 2)).toBe(false);
+    } finally {
+      await pg.query('DELETE FROM google_api_usage');
+    }
+  });
+
+  it('reports address search as off without a key', async () => {
+    const office = await officeAuth();
+    const status = await request(app.getHttpServer()).get('/office/address-search/status').set(...office);
+    expect(status.body).toEqual({ available: false, reason: 'no_key' });
+    expect((await request(app.getHttpServer()).get('/office/address-search?q=Clifton').set(...office)).status).toBe(503);
+    expect((await request(app.getHttpServer()).get('/office/address-search?q=ab').set(...office)).status).toBe(400);
+    expect((await request(app.getHttpServer()).get('/office/address-search?q=Clifton').set(...bearer(tokenA))).status).toBe(403);
+  });
+
+  it('creates a job with its pin and tasks in one go', async () => {
+    const office = await officeAuth();
+    const taskC = (await request(app.getHttpServer()).post('/office/task-types').set(...office).send({ name: 'Filter clean', standardMinutes: 30 })).body.id;
+    const brand = await pg.query<{ id: string }>(`SELECT id FROM brands WHERE organization_id = $1 LIMIT 1`, [orgId]);
+    const base = {
+      type: 'complaint',
+      source: 'direct',
+      brandId: brand.rows[0].id,
+      customerName: 'TEST Pin job',
+      phone: '03001234567',
+      address: 'House 5, Clifton, Karachi',
+    };
+
+    const created = await request(app.getHttpServer())
+      .post('/jobs')
+      .set(...office)
+      .send({ ...base, latitude: 24.8138, longitude: 67.03, taskTypeIds: [taskA, taskC] });
+    expect(created.status).toBe(201);
+    const plan = await request(app.getHttpServer()).get(`/office/jobs/${created.body.id}/plan`).set(...office);
+    expect(plan.body).toMatchObject({ latitude: 24.8138, longitude: 67.03, expectedMinutes: 200 + 30 }); // taskA's catalog minutes were raised to 200 by the TSK-04 test above
+
+    const refused = await request(app.getHttpServer())
+      .post('/jobs')
+      .set(...office)
+      .send({ ...base, customerName: 'TEST Rolled back job', taskTypeIds: [taskB] });
+    expect(refused.status).toBe(400);
+    expect(refused.body.message).toBe('"Gas top-up" is retired, so it cannot be added to jobs.');
+    const gone = await pg.query(`SELECT 1 FROM jobs WHERE organization_id = $1 AND customer_name = 'TEST Rolled back job'`, [orgId]);
+    expect(gone.rows).toHaveLength(0);
+  });
+
+  it('refuses half pins and changes to closed jobs', async () => {
+    const jobId = await createJob('complaint', techA.id, 30);
+    expect((await putPlan(jobId, { latitude: 24.8, longitude: null, taskTypeIds: [] })).status).toBe(400);
+
+    await putPlan(jobId, { latitude: 24.8, longitude: 67.0, taskTypeIds: [taskA] });
+    const cleared = await putPlan(jobId, { latitude: null, longitude: null, taskTypeIds: [] });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body).toMatchObject({ latitude: null, longitude: null, expectedMinutes: null, tasks: [] });
+
+    await pg.query(`UPDATE jobs SET status = 'resolved' WHERE id = $1`, [jobId]);
+    const closed = await putPlan(jobId, { latitude: null, longitude: null, taskTypeIds: [] });
+    expect(closed.status).toBe(409);
+    expect(closed.body.message).toBe('This job is closed, so its tasks and pin can no longer change.');
+    expect((await putPlan(randomUUID(), { latitude: null, longitude: null, taskTypeIds: [] })).status).toBe(404);
+  });
 });

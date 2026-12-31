@@ -44,6 +44,17 @@ export class AppConfigService {
     };
   }
 
+  // Server-side Google Maps key, restricted to the Geocoding and Routes APIs. Without it,
+  // address search is hidden and travel times fall back to straight-line estimates.
+  get googleMapsApiKey(): string | undefined {
+    return this.configService.get<string>('GOOGLE_MAPS_API_KEY') || undefined;
+  }
+
+  // Two-letter region that address search prefers, e.g. pk.
+  get googleMapsRegion(): string | undefined {
+    return this.configService.get<string>('GOOGLE_MAPS_REGION') || undefined;
+  }
+
   // Public address of this API, for photo links the web app opens directly. Render sets RENDER_EXTERNAL_URL.
   get apiPublicUrl(): string {
     const value =

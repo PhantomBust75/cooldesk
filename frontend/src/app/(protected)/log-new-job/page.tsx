@@ -6,6 +6,11 @@ import { useMobileBreakpoint } from "@/hooks/use-mobile-breakpoint";
 import { ApiError } from "@/lib/api/client";
 import { fetchOfficeTechnicians } from "@/lib/api/office";
 import { createQuickJob, fetchDealers, fetchOfficeBrands } from "@/lib/api/operations";
+import { fetchTaskTypes } from "@/lib/api/job-plan";
+import { PinPicker, type Pin } from "@/components/jobs/PinPicker";
+import { TaskPicker } from "@/components/jobs/TaskPicker";
+import type { PickedTask } from "@/types/job-plan";
+import { formatMinutes, totalMinutes } from "@/lib/job-tasks";
 import type { QuickCreateJobInput } from "@/types/operations";
 import { UNIT_TONNAGE_VALUES } from "@/types/operations";
 import { DateTimePicker } from "@/components/ui/date-time-picker";
@@ -93,6 +98,13 @@ function StepHeader({ current, total }: { current: Step; total: number }) {
   );
 }
 
+// "AC installation ×2, Gas refill"
+function formatTaskNames(tasks: PickedTask[]): string {
+  const counts = new Map<string, number>();
+  for (const task of tasks) counts.set(task.name, (counts.get(task.name) ?? 0) + 1);
+  return [...counts.entries()].map(([name, count]) => (count > 1 ? `${name} ×${count}` : name)).join(", ");
+}
+
 export default function LogNewJobPage() {
   const isMobile = useMobileBreakpoint();
   const { session } = useAuth();
@@ -111,7 +123,15 @@ export default function LogNewJobPage() {
     queryFn: fetchOfficeTechnicians,
     enabled: canAssign,
   });
+
+  const taskTypesQuery = useQuery({
+    queryKey: ["task-types"],
+    queryFn: fetchTaskTypes,
+    enabled: canAssign,
+  });
   const [units, setUnits] = useState<UnitRow[]>(INITIAL_UNITS);
+  const [pickedTasks, setPickedTasks] = useState<PickedTask[]>([]);
+  const [pin, setPin] = useState<Pin | null>(null);
   const [vcidResult, setVcidResult] = useState<"searching" | "found" | "not_found" | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -154,6 +174,9 @@ export default function LogNewJobPage() {
       : null,
     canAssign && technicianId ? ["Technician", (techniciansQuery.data ?? []).find((t) => t.id === technicianId)?.name ?? "—"] : null,
     form.type === "complaint" ? ["Issue", form.issueDescription || "—"] : null,
+    canAssign && pickedTasks.length > 0 ? ["Tasks", formatTaskNames(pickedTasks)] : null,
+    canAssign && pickedTasks.length > 0 ? ["Expected time", formatMinutes(totalMinutes(pickedTasks))] : null,
+    canAssign ? ["Map pin", pin ? "Placed" : "Not placed"] : null,
   ];
   const step1Valid = isDealer
     ? Boolean(form.type)
@@ -227,6 +250,9 @@ export default function LogNewJobPage() {
           serialOuter: u.serialOuter.trim() || undefined,
           serialInner: u.serialInner.trim() || undefined,
         })),
+      taskTypeIds: canAssign && pickedTasks.length > 0 ? pickedTasks.map((task) => task.taskTypeId) : undefined,
+      latitude: canAssign && pin ? pin.latitude : undefined,
+      longitude: canAssign && pin ? pin.longitude : undefined,
     };
 
     createMutation.mutate(payload);
@@ -309,6 +335,8 @@ export default function LogNewJobPage() {
                   setStep(1);
                   setForm(INITIAL_FORM);
                   setUnits(INITIAL_UNITS);
+                  setPickedTasks([]);
+                  setPin(null);
                   setScheduledAt("");
                   setTechnicianId("");
                   setErrorMessage(null);
@@ -447,6 +475,15 @@ export default function LogNewJobPage() {
                     style={{ width: "100%", padding: "10px 12px", border: "1px solid #E5E5E5", borderRadius: "8px", fontSize: "13px", outline: "none", boxSizing: "border-box", color: "#171717", fontFamily: "inherit" }}
                   />
                 </div>
+
+                {canAssign ? (
+                  <div>
+                    <label style={{ fontSize: "12px", fontWeight: 500, color: "#404040", display: "block", marginBottom: "5px" }}>
+                      Map pin <span style={{ color: "#A3A3A3", fontWeight: 400 }}>Needed for automatic assignment.</span>
+                    </label>
+                    <PinPicker value={pin} onChange={setPin} initialQuery={form.address} />
+                  </div>
+                ) : null}
               </div>
             </div>
           ) : null}
@@ -568,6 +605,25 @@ export default function LogNewJobPage() {
                   </button>
                 </div>
               </div>
+
+              {canAssign ? (
+                <div style={{ marginTop: "20px" }}>
+                  <label style={{ fontSize: "12px", fontWeight: 500, color: "#404040", display: "block", marginBottom: "5px" }}>
+                    Tasks <span style={{ color: "#A3A3A3", fontWeight: 400 }}>Needed for automatic assignment.</span>
+                  </label>
+                  {taskTypesQuery.isLoading ? (
+                    <div style={{ fontSize: "13px", color: "#737373" }}>Loading the task list...</div>
+                  ) : taskTypesQuery.isError ? (
+                    <div style={{ fontSize: "13px", color: "#737373" }}>Unable to load the task list.</div>
+                  ) : (taskTypesQuery.data ?? []).some((task) => task.isActive) || pickedTasks.length > 0 ? (
+                    <TaskPicker catalog={taskTypesQuery.data ?? []} value={pickedTasks} onChange={setPickedTasks} />
+                  ) : (
+                    <div style={{ fontSize: "13px", color: "#737373" }}>
+                      No tasks yet. Add them on the <Link href="/job-tasks" style={{ color: "#171717" }}>Job tasks</Link> page.
+                    </div>
+                  )}
+                </div>
+              ) : null}
             </div>
           ) : null}
 

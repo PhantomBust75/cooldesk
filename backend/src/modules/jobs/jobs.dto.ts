@@ -13,8 +13,11 @@ import {
   IsString,
   IsUUID,
   Length,
+  Max,
   Min,
+  ValidateIf,
   ValidateNested,
+  ArrayMaxSize,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 
@@ -135,6 +138,27 @@ export class CreateJobDto {
   @ValidateNested({ each: true })
   @Type(() => CreateJobUnitDto)
   units?: CreateJobUnitDto[];
+}
+
+// Staff job creation also takes the planning fields (POR-01, TSK-02). A pin is both numbers or neither.
+export class CreateOfficeJobDto extends CreateJobDto {
+  @ValidateIf((o: CreateOfficeJobDto) => o.latitude !== undefined || o.longitude !== undefined)
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude?: number;
+
+  @ValidateIf((o: CreateOfficeJobDto) => o.latitude !== undefined || o.longitude !== undefined)
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @IsUUID('all', { each: true })
+  taskTypeIds?: string[];
 }
 
 export class ServiceItemLineDto {
