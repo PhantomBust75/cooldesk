@@ -1346,6 +1346,48 @@ describeIfDb('Technician app API (real database)', () => {
       expect(res.body.earlier.map((q: { jobId: string }) => q.jobId)).not.toContain(jb);
     });
 
+    it('tells the office when a technician ends his last visit of the day', async () => {
+      const freeTech = await createUser('free-tech', 'technician');
+      const jobOne = await createWaitingJob(30, PIN);
+      const jobTwo = await createWaitingJob(30, PIN);
+      expect((await approve(jobOne, freeTech.id)).status).toBe(201);
+      expect((await approve(jobTwo, freeTech.id)).status).toBe(201);
+      const freeToken = (await login(freeTech.email)).body.accessToken as string;
+
+      const config = await request(app.getHttpServer()).get('/technician/config').set(...bearer(freeToken));
+      const reason = (config.body.cannotCompleteReasons as Array<{ id: string; code: string }>).find(
+        (r) => r.code === 'customer_unavailable',
+      )!;
+
+      const finishVisit = async (target: string) => {
+        expect((await step(target, { step: 'on_the_way', ...PIN }, freeToken)).status).toBe(201);
+        expect((await step(target, { step: 'arrived', ...PIN }, freeToken)).status).toBe(201);
+        expect((await step(target, { step: 'work_started', ...PIN }, freeToken)).status).toBe(201);
+        expect((await step(target, { step: 'cannot_complete', reasonId: reason.id, note: 'Nobody home' }, freeToken)).status).toBe(201);
+      };
+
+      // One visit down, one still queued: he is not free yet.
+      await finishVisit(jobOne);
+      const early = await pg.query(
+        `SELECT 1 FROM notifications
+         WHERE organization_id = $1 AND event_type = 'technician_free' AND payload->>'technicianId' = $2`,
+        [orgId, freeTech.id],
+      );
+      expect(early.rowCount).toBe(0);
+
+      // The last visit ends: the office hears once per staff member.
+      await finishVisit(jobTwo);
+      const alerts = await pg.query<{ job_id: string; payload: { technicianId: string; technicianName: string } }>(
+        `SELECT job_id, payload FROM notifications
+         WHERE organization_id = $1 AND event_type = 'technician_free' AND payload->>'technicianId' = $2`,
+        [orgId, freeTech.id],
+      );
+      expect(alerts.rowCount).toBeGreaterThan(0);
+      expect(alerts.rows[0].job_id).toBe(jobTwo);
+      expect(alerts.rows[0].payload.technicianId).toBe(freeTech.id);
+      expect(typeof alerts.rows[0].payload.technicianName).toBe('string');
+    });
+
     it('picking a technician below the shown three counts as an override', async () => {
       const spots = [
         { latitude: 31.5205, longitude: 74.3588 },

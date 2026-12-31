@@ -81,6 +81,12 @@ const META: Record<string, NotificationMeta> = {
     category: "other",
     priority: "medium",
   },
+  technician_free: {
+    title: "Technician Free",
+    description: "A technician finished their last job and is available for the next one.",
+    category: "assignment",
+    priority: "normal",
+  },
 };
 
 export function humanizeEventType(eventType: string): string {

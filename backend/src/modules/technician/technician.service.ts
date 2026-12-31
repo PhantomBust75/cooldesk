@@ -719,6 +719,10 @@ export class TechnicianService {
       ],
     );
 
+    if (input.step === 'completed' || input.step === 'cannot_complete') {
+      await this.notifyIfTechnicianFree(jobId, ctx);
+    }
+
     return {
       ok: true,
       duplicate: false,
@@ -726,6 +730,43 @@ export class TechnicianService {
       ...state,
       nextSteps: allowedSteps(state.status, input.step),
     };
+  }
+
+  // The office hears once when a technician ends a visit with nothing left for today.
+  private async notifyIfTechnicianFree(finishedJobId: string, ctx: RequestContext): Promise<void> {
+    const tz = await this.timezone(ctx.organizationId);
+    const remaining = await this.db.query(
+      `SELECT 1
+       FROM job_assignments ja
+       JOIN jobs j ON j.id = ja.job_id
+       WHERE ja.organization_id = $1 AND ja.technician_id = $2 AND ja.is_active = TRUE
+         AND j.is_deleted = FALSE
+         AND j.status IN ('assigned', 'acknowledged', 'revisit_scheduled', 'in_transit', 'in_process')
+         AND ( j.status IN ('in_transit', 'in_process')
+            OR ja.queue_date = (NOW() AT TIME ZONE $3)::date
+            OR (j.scheduled_at AT TIME ZONE $3)::date = (NOW() AT TIME ZONE $3)::date )
+       LIMIT 1`,
+      [ctx.organizationId, ctx.userId, tz],
+    );
+    if ((remaining.rowCount ?? 0) > 0) return;
+
+    const me = await this.db.query<{ full_name: string }>(
+      `SELECT full_name FROM users WHERE id = $1 AND organization_id = $2`,
+      [ctx.userId, ctx.organizationId],
+    );
+    await this.db.query(
+      `INSERT INTO notifications (organization_id, event_type, job_id, recipient_user_id, payload)
+       SELECT $1, 'technician_free', $2, u.id, $3::jsonb
+       FROM users u
+       WHERE u.organization_id = $1 AND u.is_active = TRUE AND u.is_deleted = FALSE
+         AND u.role IN ('owner', 'office_staff')
+       ON CONFLICT DO NOTHING`,
+      [
+        ctx.organizationId,
+        finishedJobId,
+        JSON.stringify({ technicianId: ctx.userId, technicianName: me.rows[0]?.full_name ?? '' }),
+      ],
+    );
   }
 
   async undoStep(jobId: string, input: UndoStepDto, ctx: RequestContext) {

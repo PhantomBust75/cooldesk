@@ -35,6 +35,7 @@ const NOTIFICATION_COPY: Record<string, { title: string; body: string }> = {
   repeat_complaint_detected: { title: 'Repeat complaint detected', body: 'A repeat complaint was detected.' },
   frequent_complaint_detected: { title: 'Frequent complaints detected', body: 'Frequent complaints were detected.' },
   low_rating_received: { title: 'Low rating received', body: 'A customer left a low rating.' },
+  technician_free: { title: 'Technician free', body: 'A technician finished their last job and is available for the next one.' },
 };
 
 @Injectable()

@@ -170,6 +170,14 @@ describeIfDb('Browser push notifications (real database, mocked Firebase)', () =
     expect(await webPush.sweep()).toBe(0);
   });
 
+  it('pushes the technician-free alert with its own words', async () => {
+    const id = await notify(owner.id, 'technician_free');
+    expect(await webPush.sweep()).toBe(1);
+    const msg = sent.find((m) => m.webpush.notification.tag === id)!;
+    expect(msg.notification.title).toBe('Technician free');
+    expect(msg.notification.body).toBe('A technician finished their last job and is available for the next one.');
+  });
+
   it('tries again later when Firebase is busy, and forgets browsers Firebase no longer knows', async () => {
     const installationId = randomUUID();
     await register(staff.token, installationId, `fcm-${suffix}-busy`);
