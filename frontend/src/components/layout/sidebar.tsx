@@ -69,6 +69,13 @@ export function Sidebar({
     if (!role) return false;
     return item.roles.includes(role);
   });
+  const activeNavItem = filteredNavItems
+    .filter((item) => isActiveRoute(pathname, item.href))
+    .reduce<NavItem | null>(
+      (activeItem, item) =>
+        !activeItem || item.href.length > activeItem.href.length ? item : activeItem,
+      null,
+    );
 
   const mobileHidden = isSmallScreen && collapsed;
 
@@ -124,7 +131,7 @@ export function Sidebar({
       >
         {filteredNavItems.map((item) => {
           const Icon = item.icon;
-          const active = isActiveRoute(pathname, item.href);
+          const active = activeNavItem === item;
           return (
             <Link
               key={item.href}

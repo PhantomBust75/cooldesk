@@ -1,6 +1,7 @@
 import { apiClient } from "@/lib/api/client";
 import type {
   AnalyticsBrandItem,
+  TechnicianQueue,
   AnalyticsDealerItem,
   AnalyticsOverview,
   AnalyticsTechnicianItem,
@@ -429,4 +430,20 @@ export function submitReviewToken(input: {
     rating: input.rating,
     comment: input.comment,
   }, { auth: false });
+}
+
+export function fetchTechnicianQueue(technicianId: string): Promise<TechnicianQueue> {
+  return apiClient.get<TechnicianQueue>(`/office/technicians/${technicianId}/queue`);
+}
+
+export function reorderTechnicianQueue(
+  technicianId: string,
+  jobId: string,
+  direction: "up" | "down",
+): Promise<{ ok: true }> {
+  return apiClient.post<{ ok: true }>(`/office/technicians/${technicianId}/queue/reorder`, { jobId, direction });
+}
+
+export function moveJobToTechnician(jobId: string, technicianId: string): Promise<{ ok: true; queuePosition: number }> {
+  return apiClient.post<{ ok: true; queuePosition: number }>(`/office/jobs/${jobId}/queue-move`, { technicianId });
 }

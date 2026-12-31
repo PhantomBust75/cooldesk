@@ -17,7 +17,9 @@ import { Calendar, ChevronRight, X } from "lucide-react";
 import { useSnackbar } from "notistack";
 import { formatDayMonth } from "@/lib/format-date";
 import { DateTimePicker } from "@/components/ui/date-time-picker";
-import { useState } from "react";
+import React, { useState } from "react";
+import { SuggestPanel } from "@/components/jobs/SuggestPanel";
+import { getZonedParts } from "@/lib/format-date";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -41,6 +43,13 @@ function daysWaiting(createdAt: string): number {
     0,
     Math.floor((Date.now() - new Date(createdAt).getTime()) / (1000 * 60 * 60 * 24)),
   );
+}
+
+function isTodayOrUndated(scheduledAt: string | null): boolean {
+  if (!scheduledAt) return true;
+  const parts = getZonedParts(scheduledAt);
+  const today = getZonedParts(new Date().toISOString());
+  return !!parts && !!today && parts.year === today.year && parts.month === today.month && parts.day === today.day;
 }
 
 function slaTier(days: number): "ok" | "amber" | "red" {
@@ -183,6 +192,7 @@ export default function PendingSchedulePage() {
   const [scheduling, setScheduling] = useState<Record<string, string>>({});
   const [assigning, setAssigning]   = useState<Record<string, string>>({});
   const [savingId, setSavingId]     = useState<string | null>(null);
+  const [suggestingId, setSuggestingId] = useState<string | null>(null);
 
   const pendingScheduleQuery = useQuery({
     queryKey: ["office", "pending-schedule"],
@@ -301,10 +311,12 @@ export default function PendingSchedulePage() {
                   const techVal = assigning[job.id]  ?? "";
                   const canConfirm = !!dateVal;
                   const isSaving   = savingId === job.id;
+                  const canSuggest = isTodayOrUndated(job.scheduledAt);
+                  const suggestReady = job.hasTasks && job.latitude !== null;
 
                   return (
+                    <React.Fragment key={job.id}>
                     <tr
-                      key={job.id}
                       style={{ borderBottom: "1px solid #F5F5F5" }}
                       onMouseEnter={(e) => { (e.currentTarget as HTMLTableRowElement).style.backgroundColor = "#FAFAFA"; }}
                       onMouseLeave={(e) => { (e.currentTarget as HTMLTableRowElement).style.backgroundColor = "transparent"; }}
@@ -322,7 +334,14 @@ export default function PendingSchedulePage() {
 
                       {/* TYPE */}
                       <td style={{ padding: "14px 16px" }}>
-                        <JobTypeChip type={job.type} />
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          <JobTypeChip type={job.type} />
+                          {job.isRevisit && (
+                            <span style={{ fontSize: "11px", padding: "2px 8px", borderRadius: "999px", backgroundColor: "#EDE9FE", color: "#5B21B6", fontWeight: 500 }}>
+                              Revisit
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* BRAND */}
@@ -353,6 +372,8 @@ export default function PendingSchedulePage() {
                       {/* SCHEDULE & ASSIGN — inline inputs */}
                       <td style={{ padding: "12px 16px" }} onClick={(e) => e.stopPropagation()}>
                         <div style={{ display: "flex", flexDirection: "column", gap: "6px", minWidth: "200px" }}>
+                          {!job.isRevisit && (
+                          <>
                           <DateTimePicker
                             value={dateVal || null}
                             onChange={(next) => setScheduling((s) => ({ ...s, [job.id]: next ?? "" }))}
@@ -379,6 +400,19 @@ export default function PendingSchedulePage() {
                               {isSaving ? "Saving…" : "Confirm"}
                             </button>
                           )}
+                          </>
+                          )}
+                          {canSuggest && (
+                            <button
+                              type="button"
+                              disabled={!suggestReady}
+                              title={suggestReady ? undefined : "Add tasks and a map pin first (Tasks and pin)."}
+                              onClick={() => setSuggestingId((prev) => (prev === job.id ? null : job.id))}
+                              style={{ padding: "6px 10px", borderRadius: "6px", backgroundColor: "#fff", color: suggestReady ? "#171717" : "#A3A3A3", border: "1px solid #E5E5E5", fontSize: "12px", cursor: suggestReady ? "pointer" : "not-allowed", fontWeight: 500 }}
+                            >
+                              Suggest
+                            </button>
+                          )}
                         </div>
                       </td>
 
@@ -387,6 +421,21 @@ export default function PendingSchedulePage() {
                         <ChevronRight size={14} strokeWidth={1.5} color="#A3A3A3" />
                       </td>
                     </tr>
+                    {suggestingId === job.id && (
+                      <tr>
+                        <td colSpan={TABLE_HEADERS.length} style={{ padding: "0 16px 14px" }}>
+                          <SuggestPanel
+                            jobId={job.id}
+                            onDone={() => {
+                              setSuggestingId(null);
+                              queryClient.invalidateQueries({ queryKey: ["office", "pending-schedule"] });
+                              queryClient.invalidateQueries({ queryKey: ["office", "technicians"] });
+                            }}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>

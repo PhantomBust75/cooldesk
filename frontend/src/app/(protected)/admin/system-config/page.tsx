@@ -15,7 +15,7 @@ const DEFAULTS: Record<string, number | string> = {
   frequent_complaint_threshold: 3,
   frequent_complaint_window_days: 90,
   punctuality_grace_period_minutes: 15,
-  standard_job_duration_minutes: 120,
+  standard_job_duration_mins: 120,
   pending_schedule_amber_days_installation: 3,
   pending_schedule_red_days_installation: 7,
   pending_schedule_amber_days_complaint: 2,
@@ -214,8 +214,8 @@ export default function SystemConfigPage() {
         <NumberField
           label="Standard job duration (minutes)"
           help="Used for scheduling conflict detection and batch schedule spacing"
-          value={get("standard_job_duration_minutes")}
-          onChange={(v) => set("standard_job_duration_minutes", v)}
+          value={get("standard_job_duration_mins")}
+          onChange={(v) => set("standard_job_duration_mins", v)}
         />
       </ConfigSection>
 

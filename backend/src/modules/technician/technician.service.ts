@@ -360,7 +360,7 @@ export class TechnicianService {
         AND ja.is_active = TRUE
         AND j.is_deleted = FALSE
         AND j.status IN ('assigned', 'acknowledged', 'revisit_scheduled', 'in_transit', 'in_process')
-      ORDER BY ja.assigned_at ASC
+      ORDER BY ja.queue_position ASC NULLS LAST, ja.assigned_at ASC
       `,
       [ctx.organizationId, ctx.userId, timezone],
     );
@@ -927,7 +927,7 @@ export class TechnicianService {
         WHERE ja.technician_id = s.technician_id AND ja.organization_id = s.organization_id
           AND ja.is_active = TRUE AND j.is_deleted = FALSE
           AND j.status IN ('assigned', 'acknowledged', 'revisit_scheduled', 'in_transit', 'in_process')
-        ORDER BY (j.status IN ('in_transit', 'in_process')) DESC, ja.assigned_at ASC
+        ORDER BY (j.status IN ('in_transit', 'in_process')) DESC, ja.queue_position ASC NULLS LAST, ja.assigned_at ASC
         LIMIT 1
       ) cj ON TRUE
       WHERE s.organization_id = $1 AND s.ended_at IS NULL

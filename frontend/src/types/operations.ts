@@ -174,3 +174,29 @@ export type WorkDay = {
 export type WorkHoursLineError = { line: number; message: string };
 
 export type WorkHoursImportResult = { technicians: number; days: number };
+
+export type QueueJob = {
+  jobId: string;
+  customerName: string | null;
+  address: string | null;
+  type: string;
+  status: string;
+  isRevisit: boolean;
+  bookedAt: string | null;
+  expectedMinutes: number;
+  estimatedStart: string | null;
+  estimatedFinish: string | null;
+  overrunsShift: boolean;
+  queuePosition: number | null;
+  queueDate: string | null;
+};
+
+export type TechnicianQueue = {
+  technician: { id: string; name: string };
+  onShift: boolean;
+  shiftEnd: string | null;
+  estimated: boolean;
+  current: QueueJob | null;
+  queue: QueueJob[];
+  earlier: QueueJob[];
+};

@@ -28,6 +28,16 @@ function asNumber(value: unknown, fallback = 0): number {
   return fallback;
 }
 
+
+function asNullableNumber(value: unknown): number | null {
+  if (typeof value === "number") return value;
+  if (typeof value === "string" && value.length > 0) {
+    const parsed = Number(value);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  return null;
+}
+
 function mapPendingScheduleJob(row: UnknownRecord): PendingScheduleJob {
   return {
     id: asString(row.id),
@@ -45,6 +55,11 @@ function mapPendingScheduleJob(row: UnknownRecord): PendingScheduleJob {
     technicianId: asNullableString(row.technician_id),
     createdAt: asString(row.created_at),
     version: asNumber(row.version),
+    latitude: asNullableNumber(row.latitude),
+    longitude: asNullableNumber(row.longitude),
+    expectedMinutes: asNullableNumber(row.expected_minutes),
+    hasTasks: row.has_tasks === true,
+    isRevisit: row.is_revisit === true,
   };
 }
 

@@ -38,8 +38,11 @@ import { LiveLocationService } from './technician/live-location.service';
 import { WorkHoursService } from './technician/work-hours.service';
 import { JobPlanController } from './jobs/job-plan.controller';
 import { JobPlanService } from './jobs/job-plan.service';
+import { SuggestionsController } from './jobs/suggestions.controller';
+import { SuggestionsService } from './jobs/suggestions.service';
 import { GeocodingService } from '../shared/geocoding.service';
 import { GoogleUsageService } from '../shared/google-usage.service';
+import { TravelTimeService } from '../shared/travel-time.service';
 import { PushService } from './technician/push.service';
 import { WebPushService } from './notifications/web-push.service';
 import { GoogleDriveService } from '../shared/google-drive.service';
@@ -68,6 +71,7 @@ import { GoogleDriveService } from '../shared/google-drive.service';
     ServiceItemsController,
     TechnicianController,
     JobPlanController,
+    SuggestionsController,
   ],
   providers: [
     AppConfigService,
@@ -88,7 +92,9 @@ import { GoogleDriveService } from '../shared/google-drive.service';
     LiveLocationService,
     WorkHoursService,
     JobPlanService,
+    SuggestionsService,
     GeocodingService,
+    TravelTimeService,
     GoogleUsageService,
     PushService,
     WebPushService,

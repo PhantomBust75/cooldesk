@@ -194,13 +194,7 @@ export class JobsService {
       let finalStatus: string = status;
       if (input.technicianId) {
         finalStatus = 'assigned';
-        await client.query(
-          `
-          INSERT INTO job_assignments (organization_id, job_id, technician_id, assigned_at, is_active)
-          VALUES ($1, $2, $3, NOW(), TRUE)
-          `,
-          [ctx.organizationId, id, input.technicianId],
-        );
+        await this.insertActiveAssignment(client, id, input.technicianId, ctx);
         await this.insertTimelineByUser(
           client, id, ctx, 'technician_assigned',
           { technician_id: null },
@@ -448,19 +442,7 @@ export class JobsService {
       let finalStatus: JobStatus = status;
       if (input.technicianId) {
         finalStatus = 'assigned';
-        await client.query(
-          `
-          INSERT INTO job_assignments (
-            organization_id,
-            job_id,
-            technician_id,
-            assigned_at,
-            is_active
-          )
-          VALUES ($1, $2, $3, NOW(), TRUE)
-          `,
-          [ctx.organizationId, jobId, input.technicianId],
-        );
+        await this.insertActiveAssignment(client, jobId, input.technicianId, ctx);
 
         await this.insertTimelineByUser(
           client,
@@ -836,6 +818,11 @@ export class JobsService {
         j.technician_id,
         j.created_at,
         j.version,
+        j.latitude,
+        j.longitude,
+        j.expected_minutes,
+        EXISTS (SELECT 1 FROM job_tasks t WHERE t.job_id = j.id) AS has_tasks,
+        (j.status = 'needs_revisit') AS is_revisit,
         b.name AS brand_name,
         d.name AS dealer_name
       FROM jobs j
@@ -847,6 +834,7 @@ export class JobsService {
           j.status = 'pending_schedule'
           OR (j.status = 'new' AND j.type = 'complaint')
           OR (j.status = 'scheduled' AND j.technician_id IS NULL)
+          OR (j.status = 'needs_revisit' AND j.type = 'complaint')
         )
       ORDER BY j.created_at ASC
       LIMIT $2
@@ -865,6 +853,9 @@ export class JobsService {
     return this.db.withTransaction(async (client) => {
       const job = await this.getJobForUpdate(client, jobId, ctx.organizationId);
 
+      if (job.status === 'needs_revisit') {
+        throw new ConflictException('This complaint needs a revisit. Assign it with Suggest instead.');
+      }
 
       if (input.technicianId) {
         await this.assertTechnicianBelongsToOrg(client, input.technicianId, ctx.organizationId);
@@ -951,13 +942,7 @@ export class JobsService {
         [jobId],
       );
 
-      await client.query(
-        `
-        INSERT INTO job_assignments (job_id, technician_id, organization_id, is_active, assigned_at, created_by)
-        VALUES ($1, $2, $3, TRUE, NOW(), $4)
-        `,
-        [jobId, input.technicianId, ctx.organizationId, ctx.userId],
-      );
+      await this.insertActiveAssignment(client, jobId, input.technicianId, ctx);
 
       const assigned = await client.query<{ status: JobStatus; version: number }>(
         `
@@ -1219,13 +1204,7 @@ export class JobsService {
           [jobId],
         );
 
-        await client.query(
-          `
-          INSERT INTO job_assignments (job_id, technician_id, organization_id, is_active, assigned_at, created_by)
-          VALUES ($1, $2, $3, TRUE, NOW(), $4)
-          `,
-          [jobId, input.technicianId, ctx.organizationId, ctx.userId],
-        );
+        await this.insertActiveAssignment(client, jobId, input.technicianId, ctx);
 
         await this.insertTimelineByUser(
           client,
@@ -1859,8 +1838,7 @@ export class JobsService {
         `
         UPDATE revisit_assignments
         SET is_active = FALSE,
-            unassigned_at = NOW(),
-            updated_at = NOW()
+            unassigned_at = NOW()
         WHERE organization_id = $1
           AND revisit_id = $2
           AND is_active = TRUE
@@ -2681,6 +2659,37 @@ export class JobsService {
     }
   }
 
+  // Every new active assignment joins a day queue: the booked day when the job has one, else today (org timezone).
+  private async insertActiveAssignment(
+    client: PoolClient,
+    jobId: string,
+    technicianId: string,
+    ctx: RequestContext,
+  ): Promise<void> {
+    let tz = 'Asia/Karachi';
+    try {
+      tz = await this.configService.get(ctx.organizationId, 'timezone');
+    } catch {
+      // keep the default
+    }
+    await client.query(
+      `
+      INSERT INTO job_assignments (job_id, technician_id, organization_id, is_active, assigned_at, created_by, queue_date, queue_position)
+      SELECT $1, $2, $3, TRUE, NOW(), $4, d.day,
+             COALESCE((SELECT MAX(ja.queue_position) FROM job_assignments ja
+                       WHERE ja.organization_id = $3 AND ja.technician_id = $2
+                         AND ja.is_active = TRUE AND ja.queue_date = d.day), 0) + 1
+      FROM (
+        SELECT COALESCE(
+                 (SELECT (j.scheduled_at AT TIME ZONE $5)::date FROM jobs j WHERE j.id = $1),
+                 (NOW() AT TIME ZONE $5)::date
+               ) AS day
+      ) d
+      `,
+      [jobId, technicianId, ctx.organizationId, ctx.userId, tz],
+    );
+  }
+
   private async getJobForUpdate(
     client: PoolClient,
     jobId: string,
@@ -3299,7 +3308,7 @@ export class JobsService {
     );
   }
 
-  private async insertTimelineByUser(
+  async insertTimelineByUser(
     client: PoolClient,
     jobId: string,
     ctx: RequestContext,
@@ -3456,7 +3465,7 @@ export class JobsService {
   // Technician alerts must reach the phone every time. The dedup index allows one row per
   // (event, job, recipient), so a repeat of the same event re-raises that row (unread, unsent)
   // instead of being dropped like insertUserNotification does.
-  private async raiseTechnicianAlert(
+  async raiseTechnicianAlert(
     client: PoolClient,
     organizationId: string,
     eventType: string,
@@ -3572,11 +3581,7 @@ export class JobsService {
         [jobId],
       );
       // 4. Insert new assignment
-      await client.query(
-        `INSERT INTO job_assignments (job_id, technician_id, organization_id, is_active, assigned_at, created_by)
-         VALUES ($1, $2, $3, TRUE, NOW(), $4)`,
-        [jobId, technicianId, ctx.organizationId, ctx.userId],
-      );
+      await this.insertActiveAssignment(client, jobId, technicianId, ctx);
       // 5. Update job status to 'assigned'
       await client.query(
         `UPDATE jobs SET status = 'assigned', technician_id = $3, version = version + 1, updated_at = NOW() WHERE id = $1 AND organization_id = $2 AND is_deleted = FALSE`,

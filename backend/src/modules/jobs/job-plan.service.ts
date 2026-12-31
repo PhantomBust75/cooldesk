@@ -127,12 +127,26 @@ export class JobPlanService {
 
   async createTaskType(input: { name: string; standardMinutes: number }, ctx: RequestContext): Promise<TaskType> {
     await this.assertNameFree(input.name, ctx.organizationId, null);
-    const result = await this.db.query<TaskTypeRow>(
-      `INSERT INTO task_types (organization_id, name, standard_minutes) VALUES ($1, $2, $3)
-       RETURNING id, name, standard_minutes, is_active`,
-      [ctx.organizationId, input.name, input.standardMinutes],
+    const result = await this.caughtNameRace(input.name, () =>
+      this.db.query<TaskTypeRow>(
+        `INSERT INTO task_types (organization_id, name, standard_minutes) VALUES ($1, $2, $3)
+         RETURNING id, name, standard_minutes, is_active`,
+        [ctx.organizationId, input.name, input.standardMinutes],
+      ),
     );
     return toTaskType(result.rows[0]);
+  }
+
+  // Two staff can pass the advance check at the same moment; the unique index then rejects one.
+  private async caughtNameRace<T>(name: string, run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      if ((error as { code?: string }).code === '23505') {
+        throw new ConflictException(`A task called "${name}" already exists.`);
+      }
+      throw error;
+    }
   }
 
   async updateTaskType(
@@ -141,12 +155,14 @@ export class JobPlanService {
     ctx: RequestContext,
   ): Promise<TaskType> {
     if (input.name !== undefined) await this.assertNameFree(input.name, ctx.organizationId, id);
-    const result = await this.db.query<TaskTypeRow>(
+    const result = await this.caughtNameRace(input.name ?? '', () =>
+      this.db.query<TaskTypeRow>(
       `UPDATE task_types
        SET name = COALESCE($3, name), standard_minutes = COALESCE($4, standard_minutes), is_active = COALESCE($5, is_active)
        WHERE id = $1 AND organization_id = $2
        RETURNING id, name, standard_minutes, is_active`,
       [id, ctx.organizationId, input.name ?? null, input.standardMinutes ?? null, input.isActive ?? null],
+      ),
     );
     if (result.rows.length === 0) throw new NotFoundException('Task not found');
     return toTaskType(result.rows[0]);

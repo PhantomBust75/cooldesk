@@ -24,6 +24,7 @@ import { canProgressInstallation } from "@/lib/job-status-groups";
 import { Modal } from "@/components/ui/modal";
 import { JobPhotos } from "@/components/jobs/job-photos";
 import { JobPlanPanel } from "@/components/jobs/JobPlanPanel";
+import { SuggestPanel } from "@/components/jobs/SuggestPanel";
 import { JobRoutePanel } from "@/components/jobs/job-route";
 import { StatusChip } from "@/components/ui/status-chip";
 import { fetchOfficeBrands, fetchPaymentMethods } from "@/lib/api/operations";
@@ -192,6 +193,7 @@ export function JobDetail({ jobId }: { jobId: string }) {
   const [actionsOpen, setActionsOpen] = useState<boolean>(false);
   const [copiedAll, setCopiedAll] = useState<boolean>(false);
   const [reassignOpen, setReassignOpen] = useState<boolean>(false);
+  const [suggestOpen, setSuggestOpen] = useState<boolean>(false);
   const [reassignTechId, setReassignTechId] = useState<string>("");
   const [advanceStatusOpen, setAdvanceStatusOpen] = useState<boolean>(false);
   const [collectPaymentOpen, setCollectPaymentOpen] = useState<boolean>(false);
@@ -1165,6 +1167,10 @@ export function JobDetail({ jobId }: { jobId: string }) {
                   technician_assigned: "Technician assigned",
                   assignment: "Technician assigned",
                   scheduling_conflict_ack: "Scheduling conflict acknowledged",
+                  assignment_suggested: "Assigned from suggestion",
+                  assignment_override: "Assigned over suggestion",
+                  queue_reordered: "Queue reordered",
+                  queue_moved: "Moved to another technician",
                   schedule_rescheduled: "Rescheduled",
                   revisit_created: "Revisit created",
                   revisit_scheduled: "Revisit scheduled",
@@ -2095,6 +2101,37 @@ export function JobDetail({ jobId }: { jobId: string }) {
                         <ShieldAlert size={13} strokeWidth={1.5} />
                       </span>
                       Override status
+                    </button>
+                  ) : null}
+                  {(isOwner || isOfficeStaff) &&
+                  detail &&
+                  (["pending_schedule", "new", "needs_revisit"].includes(detail.status) ||
+                    (detail.status === "scheduled" && !detail.assignedTechnicianId)) ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSuggestOpen(true);
+                        setActionsOpen(false);
+                      }}
+                      style={{
+                        width: "100%",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "10px",
+                        padding: "10px 14px",
+                        background: "none",
+                        border: "none",
+                        borderBottom: "1px solid #F5F5F5",
+                        cursor: "pointer",
+                        fontSize: "13px",
+                        color: "#404040",
+                        textAlign: "left",
+                      }}
+                    >
+                      <span style={{ color: "#A3A3A3", lineHeight: 0 }}>
+                        <UserRound size={13} strokeWidth={1.5} />
+                      </span>
+                      Suggest technician
                     </button>
                   ) : null}
                   {isOwner || isOfficeStaff ? (
@@ -3108,6 +3145,22 @@ export function JobDetail({ jobId }: { jobId: string }) {
             </div>
           );
         })()}
+
+      {/* ── Suggest technician modal ───────────────────────── */}
+      <Modal
+        isOpen={suggestOpen}
+        onClose={() => setSuggestOpen(false)}
+        title="Suggest technician"
+      >
+        <SuggestPanel
+          jobId={jobId}
+          onDone={() => {
+            setSuggestOpen(false);
+            void queryClient.invalidateQueries({ queryKey: ["job-detail", jobId] });
+            void queryClient.invalidateQueries({ queryKey: ["job-timeline", jobId] });
+          }}
+        />
+      </Modal>
 
       {/* ── Reassign modal ─────────────────────────────────── */}
       <Modal

@@ -14,6 +14,11 @@ export type PendingScheduleJob = {
   technicianId: string | null;
   createdAt: string;
   version: number;
+  latitude: number | null;
+  longitude: number | null;
+  expectedMinutes: number | null;
+  hasTasks: boolean;
+  isRevisit: boolean;
 };
 
 export type CustomerLookupResult = {

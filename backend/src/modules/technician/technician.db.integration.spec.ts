@@ -905,4 +905,468 @@ describeIfDb('Technician app API (real database)', () => {
     expect(closed.body.message).toBe('This job is closed, so its tasks and pin can no longer change.');
     expect((await putPlan(randomUUID(), { latitude: null, longitude: null, taskTypeIds: [] })).status).toBe(404);
   });
+
+  describe('routing part 3: queue order', () => {
+    it('lists the queue in the office\'s order, not assignment order', async () => {
+      const tech = await createUser('queue-tech', 'technician');
+      const j1 = await createJob('complaint', tech.id, 30);
+      const j2 = await createJob('complaint', tech.id, 30);
+      const j3 = await createJob('complaint', tech.id, 30);
+      // The office reordered: j3 first, then j1, then j2.
+      const positions: Array<[string, number]> = [[j3, 1], [j1, 2], [j2, 3]];
+      for (const [jobId, position] of positions) {
+        await pg.query(
+          `UPDATE job_assignments SET queue_position = $1, queue_date = CURRENT_DATE WHERE job_id = $2 AND is_active = TRUE`,
+          [position, jobId],
+        );
+      }
+      const token = (await login(tech.email)).body.accessToken as string;
+      const jobs = await request(app.getHttpServer()).get('/technician/my-jobs').set(...bearer(token));
+      expect(jobs.status).toBe(200);
+      expect(jobs.body.current.id).toBe(j3);
+      expect(jobs.body.queue.map((j: { id: string }) => j.id)).toEqual([j1, j2]);
+    });
+  });
+
+  describe('routing part 3: suggestions', () => {
+    afterAll(async () => {
+      // The push suite's claim batch is shared across orgs: leave no unsent alerts behind.
+      await pg.query(`UPDATE notifications SET pushed_at = NOW() WHERE organization_id = $1 AND pushed_at IS NULL`, [orgId]);
+    });
+
+    const FAR = { latitude: 31.46, longitude: 74.26 };   // ~12 km from PIN
+    let idleTech: { id: string; email: string };
+    let busyTech: { id: string; email: string };
+    let pinnedJobId = '';
+
+    async function giveHoursToday(technicianId: string, start = '00:00', end = '23:59') {
+      await pg.query(
+        `INSERT INTO technician_work_hours (technician_id, organization_id, weekday, start_time, end_time, is_day_off)
+         VALUES ($1, $2, EXTRACT(DOW FROM (NOW() AT TIME ZONE 'Asia/Karachi'))::int, $3, $4, FALSE)
+         ON CONFLICT (technician_id, weekday) DO UPDATE SET start_time = $3, end_time = $4, is_day_off = FALSE`,
+        [technicianId, orgId, start, end],
+      );
+    }
+
+    async function openShiftWithLocation(technicianId: string, where: { latitude: number; longitude: number }) {
+      const shift = await pg.query<{ id: string }>(
+        `INSERT INTO technician_shifts (organization_id, technician_id) VALUES ($1, $2) RETURNING id`,
+        [orgId, technicianId],
+      );
+      await pg.query(
+        `INSERT INTO technician_last_location (technician_id, organization_id, shift_id, latitude, longitude, recorded_at)
+         VALUES ($1, $2, $3, $4, $5, NOW())
+         ON CONFLICT (technician_id) DO UPDATE SET shift_id = $3, latitude = $4, longitude = $5, recorded_at = NOW()`,
+        [technicianId, orgId, shift.rows[0].id, where.latitude, where.longitude],
+      );
+      return shift.rows[0].id;
+    }
+
+    async function createWaitingJob(expectedMinutes: number | null, pin: { latitude: number; longitude: number } | null) {
+      const brand = await pg.query<{ id: string }>(`SELECT id FROM brands WHERE organization_id = $1 LIMIT 1`, [orgId]);
+      const vcid = await pg.query<{ id: string }>(`SELECT id FROM virtual_customers WHERE organization_id = $1 LIMIT 1`, [orgId]);
+      const job = await pg.query<{ id: string }>(
+        `INSERT INTO jobs (organization_id, type, status, brand_id, source, vcid, customer_name, address, phone,
+                           latitude, longitude, expected_minutes)
+         VALUES ($1, 'complaint', 'pending_schedule', $2, 'direct', $3, 'TEST Suggest', 'House 2, Lahore', '03000000000',
+                 $4, $5, $6) RETURNING id`,
+        [orgId, brand.rows[0].id, vcid.rows[0].id, pin?.latitude ?? null, pin?.longitude ?? null, expectedMinutes],
+      );
+      if (expectedMinutes !== null) {
+        await pg.query(
+          `INSERT INTO job_tasks (organization_id, job_id, name, standard_minutes) VALUES ($1, $2, 'Suggest task', $3)`,
+          [orgId, job.rows[0].id, expectedMinutes],
+        );
+      }
+      return job.rows[0].id;
+    }
+
+    async function getSuggestions(jobId: string) {
+      return request(app.getHttpServer()).get(`/office/jobs/${jobId}/suggestions`).set(...(await officeAuth()));
+    }
+
+    it('says why when nobody qualifies, step by step', async () => {
+      idleTech = await createUser('suggest-idle', 'technician');
+      busyTech = await createUser('suggest-busy', 'technician');
+      // Everyone else in this suite stops counting: end their shifts and take their hours away.
+      await pg.query(`UPDATE technician_shifts SET ended_at = NOW() WHERE organization_id = $1 AND ended_at IS NULL`, [orgId]);
+      await pg.query(`DELETE FROM technician_work_hours WHERE organization_id = $1`, [orgId]);
+
+      pinnedJobId = await createWaitingJob(60, PIN);
+      const unpinned = await createWaitingJob(60, null);
+      expect((await getSuggestions(unpinned)).body).toEqual({ available: false, reason: 'no_pin' });
+      const taskless = await createWaitingJob(null, PIN);
+      expect((await getSuggestions(taskless)).body).toEqual({ available: false, reason: 'no_tasks' });
+      const tomorrow = await createWaitingJob(60, PIN);
+      await pg.query(`UPDATE jobs SET scheduled_at = NOW() + interval '2 days' WHERE id = $1`, [tomorrow]);
+      expect((await getSuggestions(tomorrow)).body).toEqual({ available: false, reason: 'not_today' });
+
+      expect((await getSuggestions(pinnedJobId)).body).toEqual({ available: false, reason: 'no_hours_today' });
+      await giveHoursToday(idleTech.id);
+      await giveHoursToday(busyTech.id);
+      expect((await getSuggestions(pinnedJobId)).body).toEqual({ available: false, reason: 'nobody_on_shift' });
+    }, 20000);
+
+    it('does not count a location left over from a closed shift', async () => {
+      const oldShift = await openShiftWithLocation(idleTech.id, PIN);
+      await pg.query(`UPDATE technician_shifts SET ended_at = NOW() WHERE id = $1`, [oldShift]);
+      await pg.query(`INSERT INTO technician_shifts (organization_id, technician_id) VALUES ($1, $2)`, [orgId, idleTech.id]);
+      expect((await getSuggestions(pinnedJobId)).body).toEqual({ available: false, reason: 'nobody_reporting' });
+      await pg.query(`UPDATE technician_shifts SET ended_at = NOW() WHERE technician_id = $1 AND ended_at IS NULL`, [idleTech.id]);
+    });
+
+    it('ranks the idle technician above the one with a queued job, with travel and free-at', async () => {
+      await openShiftWithLocation(idleTech.id, FAR);
+      await openShiftWithLocation(busyTech.id, PIN);
+      const busyJob = await createJob('complaint', busyTech.id, 90);
+      await pg.query(
+        `UPDATE job_assignments SET queue_position = 1, queue_date = (NOW() AT TIME ZONE 'Asia/Karachi')::date
+         WHERE job_id = $1 AND is_active = TRUE`,
+        [busyJob],
+      );
+
+      const first = await getSuggestions(pinnedJobId);
+      expect(first.status).toBe(200);
+      expect(first.body.available).toBe(true);
+      expect(first.body.estimated).toBe(true); // no Google key locally
+      const [top, second] = first.body.suggestions;
+      // busyTech is AT the pin but busy for 90 min; idleTech is ~12 km away and free now.
+      expect(top.technicianId).toBe(idleTech.id);
+      expect(top).toMatchObject({ rank: 1, busy: false, queueLength: 0, lateByMinutes: null, estimated: true });
+      expect(top.travelMinutes).toBeGreaterThan(10);
+      expect(second.technicianId).toBe(busyTech.id);
+      expect(second).toMatchObject({ rank: 2, busy: true, queueLength: 0, travelMinutes: 0 });
+      expect(Date.parse(second.freeAt) - Date.parse(first.body.computedAt)).toBeGreaterThanOrEqual(89 * 60_000);
+
+      // Within 60 seconds the same answer comes back from the cache.
+      const again = await getSuggestions(pinnedJobId);
+      expect(again.body.computedAt).toBe(first.body.computedAt);
+    });
+
+    it('is for office staff only', async () => {
+      expect((await request(app.getHttpServer()).get(`/office/jobs/${pinnedJobId}/suggestions`).set(...bearer(tokenA))).status).toBe(403);
+      expect((await getSuggestions(randomUUID())).status).toBe(404);
+    });
+
+    async function approve(jobId: string, technicianId: string) {
+      return request(app.getHttpServer())
+        .post(`/office/jobs/${jobId}/approve-suggestion`)
+        .set(...(await officeAuth()))
+        .send({ technicianId });
+    }
+
+    it('approving the top suggestion queues the job without a booked time', async () => {
+      await getSuggestions(pinnedJobId); // refresh the cache so the approval counts as suggested
+      const res = await approve(pinnedJobId, idleTech.id);
+      expect(res.status).toBe(201);
+      const job = await pg.query<{ status: string; technician_id: string; scheduled_at: Date | null }>(
+        `SELECT status, technician_id, scheduled_at FROM jobs WHERE id = $1`,
+        [pinnedJobId],
+      );
+      expect(job.rows[0]).toMatchObject({ status: 'assigned', technician_id: idleTech.id, scheduled_at: null });
+      const ja = await pg.query<{ queue_position: number; queue_date: string }>(
+        `SELECT queue_position, queue_date::text AS queue_date FROM job_assignments WHERE job_id = $1 AND is_active = TRUE`,
+        [pinnedJobId],
+      );
+      expect(ja.rows[0].queue_position).toBe(1);
+      expect(ja.rows[0].queue_date).toBe(
+        (await pg.query<{ d: string }>(`SELECT (NOW() AT TIME ZONE 'Asia/Karachi')::date::text AS d`)).rows[0].d,
+      );
+      const tl = await pg.query<{ new_value: { rank: number } }>(
+        `SELECT new_value FROM job_timeline WHERE job_id = $1 AND event_type = 'assignment_suggested'`,
+        [pinnedJobId],
+      );
+      expect(tl.rows).toHaveLength(1);
+      expect(tl.rows[0].new_value.rank).toBe(1);
+      const alert = await pg.query(
+        `SELECT 1 FROM notifications WHERE job_id = $1 AND event_type = 'job_assigned' AND recipient_user_id = $2`,
+        [pinnedJobId, idleTech.id],
+      );
+      expect(alert.rows).toHaveLength(1);
+    });
+
+    it('a second approval meets a friendly conflict, not a crash', async () => {
+      const res = await approve(pinnedJobId, busyTech.id);
+      expect(res.status).toBe(409);
+      expect(res.body.message).toBe('This job was just assigned. Reload to see it.');
+    });
+
+    it('queues at the end of the day for a busy technician', async () => {
+      const jobB = await createWaitingJob(45, PIN);
+      expect((await approve(jobB, busyTech.id)).status).toBe(201);
+      const ja = await pg.query<{ queue_position: number }>(
+        `SELECT queue_position FROM job_assignments WHERE job_id = $1 AND is_active = TRUE`,
+        [jobB],
+      );
+      expect(ja.rows[0].queue_position).toBe(2); // behind the busy job at position 1
+    });
+
+    it('assigning outside the suggestions writes an override, even after the pin is gone', async () => {
+      const jobC = await createWaitingJob(30, PIN);
+      await getSuggestions(jobC);
+      await pg.query(`UPDATE jobs SET latitude = NULL, longitude = NULL WHERE id = $1`, [jobC]);
+      const outsider = await createUser('suggest-outsider', 'technician');
+      expect((await approve(jobC, outsider.id)).status).toBe(201);
+      const tl = await pg.query<{ previous_value: { suggested: unknown[] } | null; new_value: { technicianId: string } }>(
+        `SELECT previous_value, new_value FROM job_timeline WHERE job_id = $1 AND event_type = 'assignment_override'`,
+        [jobC],
+      );
+      expect(tl.rows).toHaveLength(1);
+      expect(tl.rows[0].new_value).toEqual({ technicianId: outsider.id });
+      expect(Array.isArray(tl.rows[0].previous_value?.suggested)).toBe(true);
+    });
+
+    it('approving a revisit moves both assignment tables and keeps no booked time', async () => {
+      const jobR = await createWaitingJob(60, PIN);
+      await pg.query(`UPDATE jobs SET status = 'needs_revisit' WHERE id = $1`, [jobR]);
+      const rev = await pg.query<{ id: string }>(
+        `INSERT INTO revisits (organization_id, job_id, sequence_number, reason) VALUES ($1, $2, 1, 'issue_recurring') RETURNING id`,
+        [orgId, jobR],
+      );
+      await pg.query(
+        `INSERT INTO notifications (organization_id, event_type, job_id, recipient_user_id, payload)
+         VALUES ($1, 'revisit_pending_scheduling', $2, $3, '{}'::jsonb)`,
+        [orgId, jobR, idleTech.id],
+      );
+      expect((await approve(jobR, idleTech.id)).status).toBe(201);
+      const job = await pg.query<{ status: string; scheduled_at: Date | null }>(`SELECT status, scheduled_at FROM jobs WHERE id = $1`, [jobR]);
+      expect(job.rows[0]).toMatchObject({ status: 'revisit_scheduled', scheduled_at: null });
+      const revRow = await pg.query<{ scheduled_at: Date | null }>(`SELECT scheduled_at FROM revisits WHERE id = $1`, [rev.rows[0].id]);
+      expect(revRow.rows[0].scheduled_at).toBeNull();
+      const ra = await pg.query<{ technician_id: string }>(
+        `SELECT technician_id FROM revisit_assignments WHERE revisit_id = $1 AND is_active = TRUE`,
+        [rev.rows[0].id],
+      );
+      expect(ra.rows[0].technician_id).toBe(idleTech.id);
+      const ja = await pg.query<{ technician_id: string }>(
+        `SELECT technician_id FROM job_assignments WHERE job_id = $1 AND is_active = TRUE`,
+        [jobR],
+      );
+      expect(ja.rows[0].technician_id).toBe(idleTech.id); // the gap revisits used to leave open
+      const note = await pg.query(`SELECT 1 FROM notifications WHERE job_id = $1 AND event_type = 'revisit_pending_scheduling'`, [jobR]);
+      expect(note.rows).toHaveLength(0);
+    });
+
+    it('the pending list carries pins, expected time and revisit rows', async () => {
+      const jobP = await createWaitingJob(75, PIN);
+      const jobRev = await createWaitingJob(60, PIN);
+      await pg.query(`UPDATE jobs SET status = 'needs_revisit' WHERE id = $1`, [jobRev]);
+      const res = await request(app.getHttpServer()).get('/office/jobs/pending-schedule').set(...(await officeAuth()));
+      expect(res.status).toBe(200);
+      const rows = res.body as Array<Record<string, unknown>>;
+      const p = rows.find((r) => r.id === jobP);
+      expect(p).toMatchObject({ latitude: PIN.latitude, longitude: PIN.longitude, expected_minutes: 75, has_tasks: true, is_revisit: false });
+      const r = rows.find((r2) => r2.id === jobRev);
+      expect(r).toMatchObject({ is_revisit: true });
+    });
+
+    let qTech: { id: string; email: string };
+    let qJobs: string[] = [];
+
+    async function getQueue(technicianId: string) {
+      return request(app.getHttpServer()).get(`/office/technicians/${technicianId}/queue`).set(...(await officeAuth()));
+    }
+    async function reorder(technicianId: string, jobId: string, direction: 'up' | 'down') {
+      return request(app.getHttpServer())
+        .post(`/office/technicians/${technicianId}/queue/reorder`)
+        .set(...(await officeAuth()))
+        .send({ jobId, direction });
+    }
+    async function queueMove(jobId: string, technicianId: string) {
+      return request(app.getHttpServer())
+        .post(`/office/jobs/${jobId}/queue-move`)
+        .set(...(await officeAuth()))
+        .send({ technicianId });
+    }
+
+    it('shows the queue in order with estimated times that only move forward', async () => {
+      qTech = await createUser('queue-view-tech', 'technician');
+      await giveHoursToday(qTech.id);
+      await openShiftWithLocation(qTech.id, PIN);
+      qJobs = [];
+      for (const mins of [60, 45, 30]) {
+        qJobs.push(await createJob('complaint', qTech.id, mins));
+      }
+      for (let i = 0; i < 3; i++) {
+        await pg.query(
+          `UPDATE job_assignments SET queue_position = $2, queue_date = (NOW() AT TIME ZONE 'Asia/Karachi')::date
+           WHERE job_id = $1 AND is_active = TRUE`,
+          [qJobs[i], i + 1],
+        );
+      }
+      const res = await getQueue(qTech.id);
+      expect(res.status).toBe(200);
+      expect(res.body.technician.id).toBe(qTech.id);
+      expect(res.body.onShift).toBe(true);
+      expect(res.body.estimated).toBe(true); // no Google key locally
+      expect(res.body.current.jobId).toBe(qJobs[0]);
+      expect(res.body.queue.map((q: { jobId: string }) => q.jobId)).toEqual([qJobs[1], qJobs[2]]);
+      const [q1, q2] = res.body.queue;
+      expect(Date.parse(q1.estimatedStart)).toBeGreaterThanOrEqual(Date.parse(res.body.current.estimatedFinish));
+      expect(Date.parse(q2.estimatedStart)).toBeGreaterThanOrEqual(Date.parse(q1.estimatedFinish));
+      expect(q1.expectedMinutes).toBe(45);
+      expect(res.body.current.overrunsShift).toBe(false);
+      expect(res.body.earlier).toEqual([]);
+    });
+
+    it('flags a job that will not fit inside the working hours', async () => {
+      const longTech = await createUser('queue-overrun', 'technician');
+      const soon = (await pg.query<{ t: string }>(
+        `SELECT to_char((NOW() AT TIME ZONE 'Asia/Karachi') + interval '60 minutes', 'HH24:MI') AS t`,
+      )).rows[0].t;
+      await giveHoursToday(longTech.id, '00:00', soon);
+      await openShiftWithLocation(longTech.id, PIN);
+      const longJob = await createJob('complaint', longTech.id, 600);
+      await pg.query(
+        `UPDATE job_assignments SET queue_position = 1, queue_date = (NOW() AT TIME ZONE 'Asia/Karachi')::date
+         WHERE job_id = $1 AND is_active = TRUE`,
+        [longJob],
+      );
+      const res = await getQueue(longTech.id);
+      expect(res.status).toBe(200);
+      expect(res.body.current.overrunsShift).toBe(true);
+    });
+
+    it('reorders a queued job down and records it on the timeline', async () => {
+      expect((await reorder(qTech.id, qJobs[1], 'down')).status).toBe(201);
+      const res = await getQueue(qTech.id);
+      expect(res.body.queue.map((q: { jobId: string }) => q.jobId)).toEqual([qJobs[2], qJobs[1]]);
+      const tl = await pg.query(`SELECT 1 FROM job_timeline WHERE job_id = $1 AND event_type = 'queue_reordered'`, [qJobs[1]]);
+      expect(tl.rows).toHaveLength(1);
+    });
+
+    it('a stale reorder is refused with a reload message', async () => {
+      const res = await reorder(qTech.id, randomUUID(), 'up');
+      expect(res.status).toBe(409);
+      expect(res.body.message).toBe('The queue changed, reload.');
+    });
+
+    it('refuses to move a job that is in progress', async () => {
+      await pg.query(`UPDATE jobs SET status = 'in_process' WHERE id = $1`, [qJobs[1]]);
+      const res = await queueMove(qJobs[1], qTech.id);
+      expect(res.status).toBe(409);
+      expect(res.body.message).toBe('This job is in progress.');
+      await pg.query(`UPDATE jobs SET status = 'assigned' WHERE id = $1`, [qJobs[1]]);
+    });
+
+    it('moves a queued job to another technician with both alerts', async () => {
+      const taker = await createUser('queue-taker', 'technician');
+      expect((await queueMove(qJobs[2], taker.id)).status).toBe(201);
+      const old = await pg.query(`SELECT 1 FROM job_assignments WHERE job_id = $1 AND technician_id = $2 AND is_active = TRUE`, [qJobs[2], qTech.id]);
+      expect(old.rows).toHaveLength(0);
+      const now = await pg.query<{ queue_position: number; queue_date: string }>(
+        `SELECT queue_position, queue_date::text AS queue_date FROM job_assignments WHERE job_id = $1 AND is_active = TRUE AND technician_id = $2`,
+        [qJobs[2], taker.id],
+      );
+      expect(now.rows[0].queue_position).toBe(1);
+      const changed = await pg.query(`SELECT 1 FROM notifications WHERE job_id = $1 AND event_type = 'job_changed' AND recipient_user_id = $2`, [qJobs[2], qTech.id]);
+      expect(changed.rows).toHaveLength(1);
+      const assigned = await pg.query(`SELECT 1 FROM notifications WHERE job_id = $1 AND event_type = 'job_assigned' AND recipient_user_id = $2`, [qJobs[2], taker.id]);
+      expect(assigned.rows).toHaveLength(1);
+      const tl = await pg.query(`SELECT 1 FROM job_timeline WHERE job_id = $1 AND event_type = 'queue_moved'`, [qJobs[2]]);
+      expect(tl.rows).toHaveLength(1);
+    });
+
+    it('a leftover from an earlier day sits apart until it is brought back into today', async () => {
+      const leftover = await createJob('complaint', qTech.id, 30);
+      await pg.query(`UPDATE jobs SET scheduled_at = NOW() - interval '1 day' WHERE id = $1`, [leftover]);
+      await pg.query(
+        `UPDATE job_assignments SET queue_position = 1, queue_date = (NOW() AT TIME ZONE 'Asia/Karachi')::date - 1
+         WHERE job_id = $1 AND is_active = TRUE`,
+        [leftover],
+      );
+      let res = await getQueue(qTech.id);
+      expect(res.body.earlier.map((q: { jobId: string }) => q.jobId)).toEqual([leftover]);
+      expect(res.body.earlier[0].estimatedStart).toBeNull();
+      expect(res.body.earlier[0].estimatedFinish).toBeNull();
+      expect((await queueMove(leftover, qTech.id)).status).toBe(201);
+      res = await getQueue(qTech.id);
+      expect(res.body.earlier).toEqual([]);
+      expect(res.body.queue.map((q: { jobId: string }) => q.jobId)).toContain(leftover);
+    });
+
+    it('refuses the plain schedule flow on a revisit row', async () => {
+      const jobR = await createWaitingJob(60, PIN);
+      await pg.query(`UPDATE jobs SET status = 'needs_revisit' WHERE id = $1`, [jobR]);
+      const res = await request(app.getHttpServer())
+        .post(`/office/jobs/${jobR}/schedule`)
+        .set(...(await officeAuth()))
+        .send({ scheduledAt: new Date().toISOString(), expectedVersion: 1 });
+      expect(res.status).toBe(409);
+      expect(res.body.message).toBe('This complaint needs a revisit. Assign it with Suggest instead.');
+      expect((await pg.query<{ status: string }>(`SELECT status FROM jobs WHERE id = $1`, [jobR])).rows[0].status).toBe('needs_revisit');
+    });
+
+    it('a legacy assignment still lands in the day queue', async () => {
+      const jobL = await createWaitingJob(30, PIN);
+      const legacyTech = await createUser('legacy-assign', 'technician');
+      const res = await request(app.getHttpServer())
+        .post(`/jobs/${jobL}/assign`)
+        .set(...(await officeAuth()))
+        .send({ technicianId: legacyTech.id });
+      expect(res.status).toBe(201);
+      const ja = await pg.query<{ queue_position: number; queue_date: string }>(
+        `SELECT queue_position, queue_date::text AS queue_date FROM job_assignments WHERE job_id = $1 AND is_active = TRUE`,
+        [jobL],
+      );
+      expect(ja.rows[0].queue_position).toBe(1);
+      expect(ja.rows[0].queue_date).toBe(
+        (await pg.query<{ d: string }>(`SELECT (NOW() AT TIME ZONE 'Asia/Karachi')::date::text AS d`)).rows[0].d,
+      );
+    });
+
+    it('moving a revisit takes the revisit assignment along', async () => {
+      const jobR2 = await createWaitingJob(45, PIN);
+      await pg.query(`UPDATE jobs SET status = 'needs_revisit' WHERE id = $1`, [jobR2]);
+      await pg.query(
+        `INSERT INTO revisits (organization_id, job_id, sequence_number, reason) VALUES ($1, $2, 1, 'issue_recurring')`,
+        [orgId, jobR2],
+      );
+      expect((await approve(jobR2, idleTech.id)).status).toBe(201);
+      const taker2 = await createUser('queue-taker-2', 'technician');
+      expect((await queueMove(jobR2, taker2.id)).status).toBe(201);
+      const ra = await pg.query<{ technician_id: string }>(
+        `SELECT ra.technician_id FROM revisit_assignments ra JOIN revisits r ON r.id = ra.revisit_id
+         WHERE r.job_id = $1 AND ra.is_active = TRUE`,
+        [jobR2],
+      );
+      expect(ra.rows).toEqual([{ technician_id: taker2.id }]);
+    });
+
+    it('a job booked today but queued yesterday still belongs to today', async () => {
+      const jb = await createJob('complaint', qTech.id, 20);
+      await pg.query(
+        `UPDATE job_assignments SET queue_position = 1, queue_date = (NOW() AT TIME ZONE 'Asia/Karachi')::date - 1
+         WHERE job_id = $1 AND is_active = TRUE`,
+        [jb],
+      );
+      const res = await getQueue(qTech.id);
+      const todayIds = [res.body.current?.jobId, ...res.body.queue.map((q: { jobId: string }) => q.jobId)];
+      expect(todayIds).toContain(jb);
+      expect(res.body.earlier.map((q: { jobId: string }) => q.jobId)).not.toContain(jb);
+    });
+
+    it('picking a technician below the shown three counts as an override', async () => {
+      const spots = [
+        { latitude: 31.5205, longitude: 74.3588 },
+        { latitude: 31.5305, longitude: 74.3605 },
+        { latitude: 31.5505, longitude: 74.3805 },
+        { latitude: 31.8005, longitude: 74.8005 },
+      ];
+      const four: string[] = [];
+      for (let i = 0; i < 4; i += 1) {
+        const t = await createUser(`rank-${i}`, 'technician');
+        four.push(t.id);
+        await giveHoursToday(t.id);
+        await openShiftWithLocation(t.id, spots[i]);
+      }
+      const j4 = await createWaitingJob(30, PIN);
+      const sg = await getSuggestions(j4);
+      expect(sg.body.available).toBe(true);
+      expect(sg.body.suggestions.map((x: { technicianId: string }) => x.technicianId)).not.toContain(four[3]);
+      expect((await approve(j4, four[3])).status).toBe(201);
+      const tl = await pg.query(`SELECT 1 FROM job_timeline WHERE job_id = $1 AND event_type = 'assignment_override'`, [j4]);
+      expect(tl.rows).toHaveLength(1);
+    });
+  });
 });
