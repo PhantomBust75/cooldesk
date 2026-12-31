@@ -50,7 +50,6 @@ import com.cooldesk.technician.ui.components.AppCard
 import com.cooldesk.technician.ui.components.EmptyState
 import com.cooldesk.technician.ui.components.JobStatusChip
 import com.cooldesk.technician.ui.components.JobTypeChip
-import com.cooldesk.technician.ui.components.TopBar
 import com.cooldesk.technician.ui.theme.Palette
 import com.cooldesk.technician.util.formatDay
 import com.cooldesk.technician.util.formatMoney
@@ -76,7 +75,7 @@ private val FILTERS = listOf(
 )
 
 @Composable
-fun HistoryScreen(vm: AppViewModel, contentPadding: PaddingValues, onOpenJob: (String) -> Unit) {
+fun HistoryContent(vm: AppViewModel, contentPadding: PaddingValues, onOpenJob: (String) -> Unit) {
     val cached by vm.history.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
@@ -114,7 +113,6 @@ fun HistoryScreen(vm: AppViewModel, contentPadding: PaddingValues, onOpenJob: (S
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TopBar("Job history", onBack = null)
         OutlinedTextField(
             value = search,
             onValueChange = { search = it },

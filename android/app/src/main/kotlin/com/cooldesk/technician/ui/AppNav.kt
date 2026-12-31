@@ -38,7 +38,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.cooldesk.technician.ui.screens.CannotCompleteScreen
 import com.cooldesk.technician.ui.screens.CompleteScreen
-import com.cooldesk.technician.ui.screens.HistoryScreen
+import com.cooldesk.technician.ui.screens.JobsScreen
 import com.cooldesk.technician.ui.screens.HomeScreen
 import com.cooldesk.technician.ui.screens.JobDetailScreen
 import com.cooldesk.technician.ui.screens.LoginScreen
@@ -47,14 +47,14 @@ import com.cooldesk.technician.ui.screens.SetupScreen
 import com.cooldesk.technician.ui.screens.UpdateScreen
 import com.cooldesk.technician.ui.screens.openAppSettings
 import com.cooldesk.technician.ui.theme.Palette
-import com.composables.icons.lucide.History
+import com.composables.icons.lucide.Briefcase
 import com.composables.icons.lucide.House
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.User
 import kotlinx.coroutines.launch
 
 private const val TODAY = "today"
-private const val HISTORY = "history"
+private const val JOBS = "jobs"
 private const val ME = "me"
 private const val JOB = "job/{id}"
 private const val COMPLETE = "complete/{id}/{at}"
@@ -64,7 +64,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 
 private val tabs = listOf(
     Tab(TODAY, "Today", Lucide.House),
-    Tab(HISTORY, "History", Lucide.History),
+    Tab(JOBS, "Jobs", Lucide.Briefcase),
     Tab(ME, "Me", Lucide.User),
 )
 
@@ -120,7 +120,7 @@ private fun Working(
 ) {
     val nav = rememberNavController()
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
-    val showTabs = route == TODAY || route == HISTORY || route == ME
+    val showTabs = route == TODAY || route == JOBS || route == ME
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -163,7 +163,7 @@ private fun Working(
                     )
                 }
             }
-            composable(HISTORY) { HistoryScreen(vm, padding) { nav.navigate("job/$it") } }
+            composable(JOBS) { JobsScreen(vm, padding) { nav.navigate("job/$it") } }
             composable(ME) { MeScreen(vm, perms, padding) }
             composable(JOB, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                 val id = entry.arguments?.getString("id").orEmpty()

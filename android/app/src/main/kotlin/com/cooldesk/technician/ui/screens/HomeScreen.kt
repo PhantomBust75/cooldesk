@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -23,9 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -39,14 +36,11 @@ import com.cooldesk.technician.ui.AppViewModel
 import com.cooldesk.technician.ui.PermissionStatus
 import com.cooldesk.technician.ui.components.AppCard
 import com.cooldesk.technician.ui.components.Banner
-import com.cooldesk.technician.ui.components.ConfirmDialog
 import com.cooldesk.technician.ui.components.EmptyState
 import com.cooldesk.technician.ui.components.JobTypeChip
 import com.cooldesk.technician.ui.components.OutlineButton
 import com.cooldesk.technician.ui.components.Pill
 import com.cooldesk.technician.ui.components.PrimaryButton
-import com.cooldesk.technician.ui.components.StageChip
-import com.cooldesk.technician.ui.components.StepRail
 import com.cooldesk.technician.ui.components.Tone
 import com.cooldesk.technician.ui.theme.Palette
 import com.cooldesk.technician.util.callPhone
@@ -55,8 +49,6 @@ import com.cooldesk.technician.util.formatMinutes
 import com.cooldesk.technician.util.formatTime
 import com.cooldesk.technician.util.navigateTo
 import com.cooldesk.technician.util.parseInstant
-import com.cooldesk.technician.util.shortAddress
-import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Clock
 import com.composables.icons.lucide.House
 import com.composables.icons.lucide.Lucide
@@ -93,8 +85,6 @@ fun HomeScreen(
     val current = jobs?.current
     val detail by remember(current?.id) { current?.id?.let { vm.job(it) } ?: flowOf(null) }.collectAsStateWithLifecycle(null)
     val tap by remember(current?.id) { current?.id?.let { vm.tap(it) } ?: flowOf(null) }.collectAsStateWithLifecycle(null)
-
-    var confirmEnd by remember { mutableStateOf(false) }
 
     PullToRefreshBox(
         isRefreshing = syncing,
@@ -150,15 +140,14 @@ fun HomeScreen(
                 item { Banner("A new version of CoolDesk is ready.", Tone.Good, actionLabel = "Update", onAction = vm::refresh) }
             }
 
-            item {
-                ShiftCard(
-                    onShift = onShift,
-                    startedAt = shift?.shift?.startedAt,
-                    endedAutomatically = shift?.lastShift?.endedAutomatically == true && !onShift,
-                    isDayOff = shift?.today?.isDayOff == true,
-                    onStart = { vm.startShift() },
-                    onEnd = { confirmEnd = true },
-                )
+            if (!onShift) {
+                item {
+                    ShiftCard(
+                        endedAutomatically = shift?.lastShift?.endedAutomatically == true,
+                        isDayOff = shift?.today?.isDayOff == true,
+                        onStart = { vm.startShift() },
+                    )
+                }
             }
 
             when {
@@ -200,36 +189,7 @@ fun HomeScreen(
                     )
                 }
             }
-
-            val queue = jobs?.queue.orEmpty()
-            if (queue.isNotEmpty()) {
-                item { Text("Next jobs", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp)) }
-                items(queue, key = { it.id }) { JobRow(it, showDay = false) { onOpenJob(it.id) } }
-            }
-            val upcoming = jobs?.upcoming.orEmpty()
-            if (upcoming.isNotEmpty()) {
-                item { Text("Later", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp)) }
-                items(upcoming, key = { it.id }) { JobRow(it, showDay = true) { onOpenJob(it.id) } }
-            }
         }
-    }
-
-    if (confirmEnd) {
-        ConfirmDialog(
-            title = "End your work day?",
-            text = if (current != null && current.nextSteps.firstOrNull() != StepRules.ON_THE_WAY) {
-                "You still have a job in progress. Location sharing will stop."
-            } else {
-                "Location sharing will stop."
-            },
-            confirmLabel = "End work",
-            danger = true,
-            onConfirm = {
-                confirmEnd = false
-                vm.endShift()
-            },
-            onDismiss = { confirmEnd = false },
-        )
     }
 }
 
@@ -267,34 +227,20 @@ private fun TrackingPill(onShift: Boolean, locationOn: Boolean) {
 
 @Composable
 private fun ShiftCard(
-    onShift: Boolean,
-    startedAt: String?,
     endedAutomatically: Boolean,
     isDayOff: Boolean,
     onStart: () -> Unit,
-    onEnd: () -> Unit,
 ) {
     AppCard {
-        if (onShift) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("You are working", style = MaterialTheme.typography.titleMedium)
-                    val since = parseInstant(startedAt)?.let { "Since ${formatTime(it)}" }
-                    if (since != null) Text(since, style = MaterialTheme.typography.bodyMedium, color = Palette.TextSoft)
-                }
-                OutlineButton("End work", onClick = onEnd)
-            }
-        } else {
-            Text("Ready to start?", style = MaterialTheme.typography.titleMedium)
-            val hint = when {
-                endedAutomatically -> "Your last work day ended by itself."
-                isDayOff -> "Today is marked as your day off."
-                else -> "Start work so the office can see you."
-            }
-            Text(hint, style = MaterialTheme.typography.bodyMedium, color = Palette.TextSoft)
-            Spacer(Modifier.height(14.dp))
-            PrimaryButton("Start work", onClick = onStart, icon = Lucide.Zap)
+        Text("Ready to start?", style = MaterialTheme.typography.titleMedium)
+        val hint = when {
+            endedAutomatically -> "Your last work day ended by itself."
+            isDayOff -> "Today is marked as your day off."
+            else -> "Start work so the office can see you."
         }
+        Text(hint, style = MaterialTheme.typography.bodyMedium, color = Palette.TextSoft)
+        Spacer(Modifier.height(14.dp))
+        PrimaryButton("Start work", onClick = onStart, icon = Lucide.Zap)
     }
 }
 
@@ -318,11 +264,7 @@ private fun CurrentJobCard(
     onStartShiftAndGo: () -> Unit,
 ) {
     AppCard(onClick = onOpen) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            JobTypeChip(job.type)
-            Spacer(Modifier.width(8.dp))
-            StageChip(nextSteps, job.isQueued)
-        }
+        JobTypeChip(job.type)
         Spacer(Modifier.height(12.dp))
         Text(job.customerName, style = MaterialTheme.typography.displaySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(6.dp))
@@ -349,8 +291,6 @@ private fun CurrentJobCard(
         }
 
         Spacer(Modifier.height(20.dp))
-        StepRail(StepRules.railPosition(nextSteps))
-        Spacer(Modifier.height(20.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             OutlineButton(
@@ -361,7 +301,7 @@ private fun CurrentJobCard(
                 modifier = Modifier.weight(1f),
             )
             OutlineButton(
-                "Directions",
+                "Map",
                 onClick = { onNavigate(latitude, longitude) },
                 icon = Lucide.Navigation,
                 modifier = Modifier.weight(1f),
@@ -379,37 +319,5 @@ private fun CurrentJobCard(
             onUndo = onUndo,
             onStartShiftAndGo = onStartShiftAndGo,
         )
-    }
-}
-
-@Composable
-private fun JobRow(job: JobItem, showDay: Boolean, onClick: () -> Unit) {
-    AppCard(onClick = onClick) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    JobTypeChip(job.type)
-                    val at = parseInstant(job.scheduledAt)
-                    if (at != null) {
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            if (showDay) "${formatDay(at, Instant.now())}, ${formatTime(at)}" else formatTime(at),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = Palette.TextSoft,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(job.customerName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    shortAddress(job.address),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Palette.TextSoft,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Icon(Lucide.ChevronRight, contentDescription = null, tint = Palette.TextMuted, modifier = Modifier.size(24.dp))
-        }
     }
 }

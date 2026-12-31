@@ -4,7 +4,11 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,6 +72,8 @@ import com.cooldesk.technician.util.formatTime
 import com.cooldesk.technician.util.navigateTo
 import com.cooldesk.technician.util.parseInstant
 import com.composables.icons.lucide.Camera
+import com.composables.icons.lucide.ChevronDown
+import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.Images
 import com.composables.icons.lucide.Clock
 import com.composables.icons.lucide.Lucide
@@ -216,11 +223,33 @@ fun JobDetailScreen(
             }
             job.payment?.let { PaymentCard(it) }
             if (job.timeline.isNotEmpty()) {
-                SectionTitle("Timeline")
-                AppCard {
-                    job.timeline.forEachIndexed { index, event ->
-                        if (index > 0) HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(vertical = 10.dp))
-                        TimelineLine(event)
+                // Closed until tapped: the job's own details matter more on the job, and the history can run long.
+                var timelineOpen by rememberSaveable { mutableStateOf(false) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            onClickLabel = if (timelineOpen) "Hide the timeline" else "Show the timeline",
+                            role = Role.Button,
+                        ) { timelineOpen = !timelineOpen },
+                ) {
+                    SectionTitle("Timeline", modifier = Modifier.weight(1f))
+                    Text("${job.timeline.size}", style = MaterialTheme.typography.bodyMedium, color = Palette.TextMuted)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        if (timelineOpen) Lucide.ChevronUp else Lucide.ChevronDown,
+                        contentDescription = null,
+                        tint = Palette.TextMuted,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                AnimatedVisibility(visible = timelineOpen, enter = expandVertically(), exit = shrinkVertically()) {
+                    AppCard {
+                        job.timeline.forEachIndexed { index, event ->
+                            if (index > 0) HorizontalDivider(color = Palette.Line, modifier = Modifier.padding(vertical = 10.dp))
+                            TimelineLine(event)
+                        }
                     }
                 }
             }
@@ -310,7 +339,7 @@ private fun ContactCard(job: JobDetail, onCall: (String) -> Unit, onNavigate: ()
                 enabled = !job.phone.isNullOrBlank(),
                 modifier = Modifier.weight(1f),
             )
-            OutlineButton("Directions", onClick = onNavigate, icon = Lucide.Navigation, modifier = Modifier.weight(1f))
+            OutlineButton("Map", onClick = onNavigate, icon = Lucide.Navigation, modifier = Modifier.weight(1f))
         }
     }
 }

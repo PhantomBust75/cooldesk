@@ -58,6 +58,8 @@ import com.cooldesk.technician.ui.components.PrimaryButton
 import com.cooldesk.technician.ui.components.Tone
 import com.cooldesk.technician.ui.components.TopBar
 import com.cooldesk.technician.ui.theme.Palette
+import com.cooldesk.technician.util.formatTime
+import com.cooldesk.technician.util.parseInstant
 import com.cooldesk.technician.util.relativeAgo
 import com.composables.icons.lucide.Download
 import com.composables.icons.lucide.FingerprintPattern
@@ -81,7 +83,10 @@ fun MeScreen(
     val version by vm.version.collectAsStateWithLifecycle()
     val update by vm.update.collectAsStateWithLifecycle()
     val online by vm.online.collectAsStateWithLifecycle()
+    val onShift by vm.onShift.collectAsStateWithLifecycle()
+    val shift by vm.shift.collectAsStateWithLifecycle()
     var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmEnd by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.checkForUpdate() }
 
@@ -112,6 +117,21 @@ fun MeScreen(
                             Text(session.userEmail, style = MaterialTheme.typography.bodyMedium, color = Palette.TextSoft)
                         }
                     }
+                }
+            }
+
+            AppCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (onShift) "You are working" else "Not working", style = MaterialTheme.typography.titleMedium)
+                        val hint = if (onShift) {
+                            parseInstant(shift?.shift?.startedAt)?.let { "Since ${formatTime(it)}" } ?: "Location sharing is on."
+                        } else {
+                            "Start your work day from the Today page."
+                        }
+                        Text(hint, style = MaterialTheme.typography.bodyMedium, color = Palette.TextSoft)
+                    }
+                    if (onShift) OutlineButton("End work", onClick = { confirmEnd = true })
                 }
             }
 
@@ -198,6 +218,20 @@ fun MeScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+
+    if (confirmEnd) {
+        ConfirmDialog(
+            title = "End your work day?",
+            text = "Location sharing will stop.",
+            confirmLabel = "End work",
+            danger = true,
+            onConfirm = {
+                confirmEnd = false
+                vm.endShift()
+            },
+            onDismiss = { confirmEnd = false },
+        )
     }
 
     if (confirmSignOut) {
