@@ -25,16 +25,19 @@ import { TenantGuard } from '../security/tenant.guard';
 import {
   AppVersionQueryDto,
   HistoryQueryDto,
+  ImportWorkHoursDto,
   LocationPointDto,
   PhotoLinkQueryDto,
   RecordStepDto,
   RegisterDeviceDto,
+  SaveWorkHoursDto,
   SubmitLocationsDto,
   UndoStepDto,
   UploadPhotoDto,
 } from './technician.dto';
 import { LiveLocationService } from './live-location.service';
 import { TechnicianService, UploadedPhoto } from './technician.service';
+import { WorkHoursService } from './work-hours.service';
 
 type UserRequest = {
   context: RequestContext;
@@ -47,6 +50,7 @@ export class TechnicianController {
   constructor(
     private readonly technicianService: TechnicianService,
     private readonly live: LiveLocationService,
+    private readonly workHours: WorkHoursService,
   ) {}
 
   @Get('technician/config')
@@ -184,6 +188,28 @@ export class TechnicianController {
       ),
       interval(20_000).pipe(map(() => ({ type: 'ping', data: {} }))),
     );
+  }
+
+  // Working hours and days off (POR-03): entered by the office, one technician at a time or as a CSV.
+  @Get('office/technicians/:id/work-hours')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('owner', 'office_staff')
+  getWorkHours(@Param('id', new ParseUUIDPipe()) id: string, @Req() req: UserRequest) {
+    return this.workHours.get(id, req.context);
+  }
+
+  @Put('office/technicians/:id/work-hours')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('owner', 'office_staff')
+  saveWorkHours(@Param('id', new ParseUUIDPipe()) id: string, @Body() body: SaveWorkHoursDto, @Req() req: UserRequest) {
+    return this.workHours.replace(id, body.days, req.context);
+  }
+
+  @Post('office/technicians/work-hours/import')
+  @UseGuards(TenantGuard, RolesGuard)
+  @Roles('owner', 'office_staff')
+  importWorkHours(@Body() body: ImportWorkHoursDto, @Req() req: UserRequest) {
+    return this.workHours.importCsv(body.csv, req.context);
   }
 
   @Get('office/jobs/:id/route')

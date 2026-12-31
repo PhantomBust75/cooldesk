@@ -19,6 +19,9 @@ export type QuickCreateJobInput = {
   scheduledAt?: string;
   technicianId?: string;
   units?: JobUnitInput[];
+  latitude?: number;
+  longitude?: number;
+  taskTypeIds?: string[];
 };
 
 /** Tonnage is a fixed catalogue, enforced by a CHECK constraint on job_units. */
@@ -159,3 +162,15 @@ export type TechnicianJob = {
   amountCollected: number;
   avgRating: number | null;
 };
+
+/** One weekday of a technician's working hours. weekday: 0 = Sunday … 6 = Saturday. Times are "HH:MM". */
+export type WorkDay = {
+  weekday: number;
+  isDayOff: boolean;
+  startTime: string | null;
+  endTime: string | null;
+};
+
+export type WorkHoursLineError = { line: number; message: string };
+
+export type WorkHoursImportResult = { technicians: number; days: number };

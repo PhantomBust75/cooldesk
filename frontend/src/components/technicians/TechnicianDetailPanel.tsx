@@ -1,6 +1,7 @@
 "use client";
 
 import { JobDetail } from "@/components/jobs/job-detail";
+import { WorkingHours } from "@/components/technicians/WorkingHours";
 import { fetchTechnicianJobs } from "@/lib/api/operations";
 import { isTerminalStatus } from "@/lib/job-status-groups";
 import type { TechnicianDirectoryItem, TechnicianJob } from "@/types/operations";
@@ -170,7 +171,7 @@ function StatCard({ label, value, sub, valueColor, bg }: {
 
 // ─── Panel header (shared) ────────────────────────────────────────────────────
 
-type Tab = "history" | "ongoing" | "performance";
+type Tab = "history" | "ongoing" | "performance" | "hours";
 
 type Props = {
   technician: TechnicianDirectoryItem;
@@ -325,10 +326,11 @@ export function TechnicianDetailPanel({ technician, onClose }: Props) {
         </button>
       </div>
 
-      <div style={{ borderBottom: "1px solid #E5E5E5", padding: isMobile ? "0 16px" : "0 40px", display: "flex", backgroundColor: "#fff", flexShrink: 0 }}>
+      <div style={{ borderBottom: "1px solid #E5E5E5", padding: isMobile ? "0 16px" : "0 40px", display: "flex", backgroundColor: "#fff", flexShrink: 0, overflowX: "auto" }}>
         <button type="button" style={tabStyle("history")}     onClick={() => setTab("history")}>Job History</button>
         <button type="button" style={tabStyle("ongoing")}     onClick={() => setTab("ongoing")}>Ongoing ({ongoingJobs.length})</button>
         <button type="button" style={tabStyle("performance")} onClick={() => setTab("performance")}>Performance</button>
+        <button type="button" style={tabStyle("hours")}       onClick={() => setTab("hours")}>Working hours</button>
       </div>
     </>
   );
@@ -340,10 +342,10 @@ export function TechnicianDetailPanel({ technician, onClose }: Props) {
         {Header}
 
         <div style={{ flex: 1, overflowY: "auto", backgroundColor: "#fff" }}>
-          {jobsQuery.isLoading && (
+          {tab !== "hours" && jobsQuery.isLoading && (
             <div style={{ padding: "40px", fontSize: "13px", color: "#737373" }}>Loading…</div>
           )}
-          {jobsQuery.isError && (
+          {tab !== "hours" && jobsQuery.isError && (
             <div style={{ padding: "40px", fontSize: "13px", color: "#EF4444" }}>Failed to load jobs.</div>
           )}
 
@@ -411,6 +413,8 @@ export function TechnicianDetailPanel({ technician, onClose }: Props) {
               </div>
             )
           )}
+
+          {tab === "hours" && <WorkingHours technicianId={technician.id} technicianName={technician.name} />}
 
           {/* Performance — stat cards */}
           {tab === "performance" && !jobsQuery.isLoading && !jobsQuery.isError && (

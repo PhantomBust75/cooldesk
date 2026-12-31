@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsInt,
   IsISO8601,
@@ -18,6 +19,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { ServiceItemLineDto } from '../jobs/jobs.dto';
@@ -192,4 +194,39 @@ export class HistoryQueryDto {
   @IsInt()
   @Min(0)
   offset?: number;
+}
+
+const HH_MM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export class WorkDayDto {
+  @IsInt()
+  @Min(0)
+  @Max(6)
+  weekday!: number;
+
+  @IsBoolean()
+  isDayOff!: boolean;
+
+  @ValidateIf((o: WorkDayDto) => !o.isDayOff)
+  @Matches(HH_MM, { message: 'startTime must be like 09:00' })
+  startTime!: string | null;
+
+  @ValidateIf((o: WorkDayDto) => !o.isDayOff)
+  @Matches(HH_MM, { message: 'endTime must be like 18:00' })
+  endTime!: string | null;
+}
+
+export class SaveWorkHoursDto {
+  @IsArray()
+  @ArrayMaxSize(7)
+  @ValidateNested({ each: true })
+  @Type(() => WorkDayDto)
+  days!: WorkDayDto[];
+}
+
+export class ImportWorkHoursDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500_000)
+  csv!: string;
 }

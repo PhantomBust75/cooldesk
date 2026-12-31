@@ -4,11 +4,12 @@ import { Avatar } from "@/components/ui/avatar";
 import { StatusToggle } from "@/components/ui/status-toggle";
 import { RoleGate } from "@/components/auth/role-gate";
 import { TechnicianDetailPanel } from "@/components/technicians/TechnicianDetailPanel";
+import { UploadWorkHours } from "@/components/technicians/UploadWorkHours";
 import { ApiError } from "@/lib/api/client";
 import { createOfficeTechnician, fetchTechnicianDirectory, toggleTechnicianActive, updateOfficeTechnician } from "@/lib/api/operations";
 import { TechnicianDirectoryItem } from "@/types/operations";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Copy, Edit, Eye, EyeOff, Plus, Save, Search, X } from "lucide-react";
+import { AlertCircle, Copy, Edit, Eye, EyeOff, Plus, Save, Search, Upload, X } from "lucide-react";
 import { useSnackbar } from "notistack";
 import { FormEvent, useMemo, useState } from "react";
 import { useMobileBreakpoint } from "@/hooks/use-mobile-breakpoint";
@@ -18,6 +19,7 @@ export default function TechniciansPage() {
   const isMobile = useMobileBreakpoint();
   const { enqueueSnackbar } = useSnackbar();
   const [showCreate, setShowCreate] = useState(false);
+  const [showUpload, setShowUpload] = useState<boolean>(false);
   const [editTarget, setEditTarget] = useState<TechnicianDirectoryItem | null>(null);
   const [selectedTechnician, setSelectedTechnician] = useState<TechnicianDirectoryItem | null>(null);
   const [search, setSearch] = useState("");
@@ -123,15 +125,24 @@ export default function TechniciansPage() {
               {techniciansQuery.data ? `${activeTechnicians} active · ${total} total` : "Loading..."}
             </p>
           </div>
-          <RoleGate allowedRoles={["owner"]}>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
             <button
               type="button"
-              onClick={() => setShowCreate(true)}
-              style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "8px 14px", borderRadius: "8px", border: "none", backgroundColor: "#0A0A0A", color: "#fff", cursor: "pointer", fontSize: "13px" }}
+              onClick={() => setShowUpload(true)}
+              style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "8px 14px", borderRadius: "8px", border: "1px solid #E5E5E5", backgroundColor: "#fff", color: "#404040", cursor: "pointer", fontSize: "13px" }}
             >
-              <Plus size={14} strokeWidth={1.5} /> Add technician
+              <Upload size={14} strokeWidth={1.5} /> Upload hours
             </button>
-          </RoleGate>
+            <RoleGate allowedRoles={["owner"]}>
+              <button
+                type="button"
+                onClick={() => setShowCreate(true)}
+                style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "8px 14px", borderRadius: "8px", border: "none", backgroundColor: "#0A0A0A", color: "#fff", cursor: "pointer", fontSize: "13px" }}
+              >
+                <Plus size={14} strokeWidth={1.5} /> Add technician
+              </button>
+            </RoleGate>
+          </div>
         </div>
 
         <div style={{ marginBottom: "16px", position: "relative", maxWidth: "320px" }}>
@@ -280,6 +291,8 @@ export default function TechniciansPage() {
             </div>
           ))}
         </div>
+
+        {showUpload && <UploadWorkHours technicians={techniciansQuery.data ?? []} onClose={() => setShowUpload(false)} />}
 
         <RoleGate allowedRoles={["owner"]}>
           {showCreate && (

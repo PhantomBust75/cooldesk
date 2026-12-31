@@ -14,6 +14,8 @@ import type {
   TechnicianDirectoryItem,
   TechnicianJob,
   TechnicianStats,
+  WorkDay,
+  WorkHoursImportResult,
 } from "@/types/operations";
 
 type UnknownRecord = Record<string, unknown>;
@@ -139,6 +141,20 @@ export function updateOfficeTechnician(
   input: { fullName?: string; email?: string; phone?: string; region?: string },
 ): Promise<{ ok: true }> {
   return apiClient.patch<{ ok: true }>(`/office/technicians/${technicianId}`, input);
+}
+
+export async function fetchWorkHours(technicianId: string): Promise<WorkDay[]> {
+  const res = await apiClient.get<{ days: WorkDay[] }>(`/office/technicians/${technicianId}/work-hours`);
+  return res.days;
+}
+
+export async function saveWorkHours(technicianId: string, days: WorkDay[]): Promise<WorkDay[]> {
+  const res = await apiClient.put<{ days: WorkDay[] }>(`/office/technicians/${technicianId}/work-hours`, { days });
+  return res.days;
+}
+
+export function importWorkHours(csv: string): Promise<WorkHoursImportResult> {
+  return apiClient.post<WorkHoursImportResult>("/office/technicians/work-hours/import", { csv });
 }
 
 export async function fetchOfficeBrands(): Promise<OfficeBrand[]> {
